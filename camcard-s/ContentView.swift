@@ -1,17 +1,20 @@
 import SwiftUI
-import Playgrounds
 
+/// 根视图：承载名片夹的导航容器与共享数据状态。
 struct ContentView: View {
+    @State private var store = CardStore()
+
     var body: some View {
-        Text("Hello, world!")
-            .padding()
+        CardListView(store: store)
     }
 }
 
-#Preview {
+#Preview("空名片夹") {
     ContentView()
 }
 
-#Playground {
-    _ = 1 + 2
+#Preview("含模拟数据") {
+    let store = CardStore()
+    store.loadSampleData()
+    return CardListView(store: store)
 }
