@@ -25,9 +25,8 @@ struct CardListView: View {
                         .accessibilityLabel("扫描名片")
                     }
                 }
-                .sheet(isPresented: $showScan) {
-                    ScanPlaceholderView()
-                        .presentationDetents([.medium])
+                .fullScreenCover(isPresented: $showScan) {
+                    ScanFlowView()
                 }
         }
     }
