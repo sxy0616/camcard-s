@@ -56,4 +56,11 @@ enum PreviewSamples {
             createdAt: Date(timeIntervalSince1970: 1_763_000_000)
         )
     ]
+
+    /// 一张“待识别”名片：仅保存了扫描图片，字段尚未识别。用于预览状态徽标与详情提示。
+    static let pendingCard = BusinessCard(
+        originalImagePath: nil,
+        recognitionStatus: .pending,
+        createdAt: Date(timeIntervalSince1970: 1_763_500_000)
+    )
 }

@@ -63,11 +63,11 @@ struct PhotoPickerView: UIViewControllerRepresentable {
             provider.loadObject(ofClass: UIImage.self) { object, error in
                 DispatchQueue.main.async {
                     if let image = object as? UIImage {
-                        onPicked(image)
+                        self.onPicked(image)
                     } else if let error {
-                        onFailure(.loadFailed(underlying: error))
+                        self.onFailure(.loadFailed(underlying: error))
                     } else {
-                        onFailure(.unreadableImage)
+                        self.onFailure(.unreadableImage)
                     }
                 }
             }

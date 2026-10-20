@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 根视图：承载名片夹的导航容器与共享数据状态。
 struct ContentView: View {
-    @State private var store = CardStore()
+    @State private var store = CardStore.defaultPersistentStore()
 
     var body: some View {
         CardListView(store: store)

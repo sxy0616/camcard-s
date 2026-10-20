@@ -5,8 +5,10 @@ import UIKit
 private enum ScanRoute: Hashable {
     /// 图片预览 / 确认。
     case preview
-    /// 名片检测占位。
-    case detection
+    /// OCR 识别结果。
+    case ocr
+    /// 人工校正。
+    case correction
 }
 
 /// “重新获取图片”的来源。
@@ -34,17 +36,25 @@ private enum PendingAction {
     case showFailure(AcquisitionFailure)
 }
 
-/// 扫描流程容器：串联“入口 → 拍摄/导入 → 预览 → 确认 → 检测占位”。
+/// 扫描流程容器：串联“入口 → 拍摄/导入 → 预览 → 确认 → OCR 识别 → 人工校正”。
 ///
 /// 状态由 `ScanFlowModel` 统一持有；本视图只负责导航栈与弹层调度，不做任何识别或保存。
 /// 由 `CardListView` 以全屏方式呈现，退出（`dismiss`）即返回名片夹。
 struct ScanFlowView: View {
+    /// 保存图片、OCR 原始文本与校正后的字段到名片夹（由上层 `CardListView` 负责写入数据层）。
+    var onSave: (UIImage, String, ContactFields) -> Void
+    /// OCR 服务，默认使用端上 Vision；可注入以便预览/测试。
+    var ocrService: OCRService = VisionOCRService()
+
     @Environment(\.dismiss) private var dismiss
 
     @State private var model = ScanFlowModel()
     @State private var path: [ScanRoute] = []
     @State private var isCameraPresented = false
     @State private var isPhotoPickerPresented = false
+
+    /// OCR 原始文本，跨 OCR 页与校正页传递。
+    @State private var ocrRawText: String = ""
 
     /// 跨渲染周期待执行的动作，见 `PendingAction`。
     @State private var pendingAction: PendingAction?
@@ -126,14 +136,31 @@ struct ScanFlowView: View {
                 model: model,
                 onConfirm: {
                     model.confirm()
-                    path.append(.detection)
+                    path.append(.ocr)
                 },
                 onRetake: { restart(from: .camera) },
                 onReselect: { restart(from: .library) },
                 onCancel: { dismiss() }
             )
-        case .detection:
-            CardDetectionPlaceholderView(model: model, onDone: { dismiss() })
+        case .ocr:
+            OCRRecognizeView(
+                model: model,
+                ocrService: ocrService,
+                onContinue: { rawText in
+                    ocrRawText = rawText
+                    path.append(.correction)
+                }
+            )
+        case .correction:
+            CardCorrectionView(
+                image: model.image,
+                rawText: ocrRawText,
+                onSave: { fields in
+                    guard let image = model.image else { return }
+                    onSave(image, ocrRawText, fields)
+                    dismiss()
+                }
+            )
         }
     }
 
@@ -241,5 +268,5 @@ struct ScanFlowView: View {
 }
 
 #Preview {
-    ScanFlowView()
+    ScanFlowView { _, _, _ in }
 }
