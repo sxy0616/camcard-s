@@ -9,15 +9,54 @@ import Observation
 @Observable
 final class CardStore {
 
+    /// 持久化数据文件的加载与恢复状态。
+    enum DataFileStatus: Equatable {
+        /// 正常：文件缺失（首次启动）或已成功加载。
+        case ready
+        /// 解码失败，且原文件已成功备份。处于写保护，等待用户决定忽略或开启新库。
+        case backupSucceeded
+        /// 解码失败，且备份也失败。处于写保护，需用户重试备份。
+        case backupFailed
+        /// 用户已明确授权（此前已成功备份），开始一个全新的空名片库（解除写保护）。
+        case freshLibrary
+
+        /// 是否禁止写入磁盘（写保护）。
+        var isWriteProtected: Bool {
+            switch self {
+            case .ready, .freshLibrary: return false
+            case .backupSucceeded, .backupFailed: return true
+            }
+        }
+
+        /// 是否仍存在未解决的“读取失败”（用于决定是否展示警告弹窗）。
+        var hasUnresolvedReadFailure: Bool {
+            switch self {
+            case .backupSucceeded, .backupFailed: return true
+            case .ready, .freshLibrary: return false
+            }
+        }
+    }
+
     /// 当前持有的全部名片。新增/更新/删除均修改此数组，并通过 `@Observable` 自动驱动 UI 刷新。
     private(set) var cards: [BusinessCard] = []
 
     /// 持久化文件位置；`nil` 表示不落盘（纯内存）。
     private let storageURL: URL?
 
+    /// 数据文件的加载/恢复状态。默认 `.ready`。
+    private(set) var dataFileStatus: DataFileStatus = .ready
+
+    /// 用户是否已暂时关闭读取失败警告（仅影响弹窗显隐，不影响写保护）。
+    private(set) var dataWarningDismissed = false
+
+    /// 备份实现（可注入，便于测试模拟备份失败）。默认使用真实文件系统复制。
+    private let backupHandler: (URL) -> Bool
+
     /// - Parameter storageURL: 持久化文件位置。传 `nil` 时为纯内存（默认，供测试/预览）。
-    init(storageURL: URL? = nil) {
+    /// - Parameter backupHandler: 备份实现注入点，便于测试模拟备份失败；默认使用真实文件复制。
+    init(storageURL: URL? = nil, backupHandler: ((URL) -> Bool)? = nil) {
         self.storageURL = storageURL
+        self.backupHandler = backupHandler ?? { CardStore.defaultBackup(at: $0) }
         if let storageURL {
             load(from: storageURL)
         }
@@ -75,17 +114,23 @@ final class CardStore {
         persist()
     }
 
-    /// 删除指定名片。若不存在则忽略。
+    /// 删除指定名片。若不存在则忽略（不触发持久化）。
     func delete(_ card: BusinessCard) {
+        let countBefore = cards.count
         cards.removeAll { $0.id == card.id }
-        persist()
+        if cards.count != countBefore {
+            persist()
+        }
     }
 
-    /// 按 IndexSet 删除，便于 SwiftUI 列表的 `.onDelete`。
+    /// 按 IndexSet 删除，便于 SwiftUI 列表的 `.onDelete`。无实际删除不触发持久化。
     func delete(at offsets: IndexSet, in filtered: [BusinessCard]) {
         let idsToDelete = offsets.map { filtered[$0].id }
+        let countBefore = cards.count
         cards.removeAll { idsToDelete.contains($0.id) }
-        persist()
+        if cards.count != countBefore {
+            persist()
+        }
     }
 
     // MARK: - 标签
@@ -113,12 +158,19 @@ final class CardStore {
         update(target)
     }
 
-    /// 从所有名片移除该标签（全局删除标签）。
+    /// 从所有名片移除该标签（全局删除标签）。无实际变化不触发持久化。
     func removeTagGlobally(_ tag: String) {
+        var changed = false
         for index in cards.indices {
+            let countBefore = cards[index].tags.count
             cards[index].tags.removeAll { $0 == tag }
+            if cards[index].tags.count != countBefore {
+                changed = true
+            }
         }
-        persist()
+        if changed {
+            persist()
+        }
     }
 
     /// 返回含有指定标签的名片。
@@ -126,18 +178,74 @@ final class CardStore {
         allCards.filter { $0.tags.contains(tag) }
     }
 
-    // MARK: - 持久化
+    // MARK: - 持久化 / 数据恢复
+
+    /// 暂时关闭数据读取失败警告；不改动写保护状态。
+    /// 此后仍不会写入磁盘，直到成功备份并明确开启新库。
+    func dismissDataReadWarning() {
+        dataWarningDismissed = true
+    }
+
+    /// 重新尝试备份损坏的原文件。仅在备份失败的写保护状态下有意义。
+    @discardableResult
+    func retryBackup() -> Bool {
+        guard let storageURL, dataFileStatus == .backupFailed else { return false }
+        let ok = backupHandler(storageURL)
+        if ok {
+            dataFileStatus = .backupSucceeded
+        }
+        return ok
+    }
+
+    /// 明确授权开始一个全新的空名片库。
+    /// 前提：原文件必须已成功备份。备份失败时本操作无效（防止覆盖唯一副本）。
+    func startFreshLibraryAfterBackup() {
+        guard dataFileStatus == .backupSucceeded else { return }
+        cards = []
+        dataWarningDismissed = false
+        dataFileStatus = .freshLibrary
+    }
 
     private func load(from url: URL) {
-        guard let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode([BusinessCard].self, from: data) else {
-            return
+        // 文件不存在 = 首次启动，正常初始化为空名片夹。
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            cards = try JSONDecoder().decode([BusinessCard].self, from: data)
+        } catch {
+            // 文件存在但解码失败：进入写保护。
+            // 不得把“读取失败”当作“没有名片”继续使用并覆盖原文件；
+            // 原文件保持原样，并尝试备份。
+            cards = []
+            dataWarningDismissed = false
+            let backedUp = backupHandler(url)
+            dataFileStatus = backedUp ? .backupSucceeded : .backupFailed
         }
-        cards = decoded
+    }
+
+    /// 默认备份实现：把原文件复制为 `cards.corrupted-<UUID>.json`，
+    /// 并校验备份内容与原文件一致；任何一步失败都返回 `false`。
+    private static func defaultBackup(at url: URL) -> Bool {
+        do {
+            let directory = url.deletingLastPathComponent()
+            let backupURL = directory.appendingPathComponent(
+                "cards.corrupted-\(UUID().uuidString).json"
+            )
+            try FileManager.default.copyItem(at: url, to: backupURL)
+            let original = try Data(contentsOf: url)
+            let copy = try Data(contentsOf: backupURL)
+            guard original == copy else {
+                try? FileManager.default.removeItem(at: backupURL)
+                return false
+            }
+            return true
+        } catch {
+            return false
+        }
     }
 
     private func persist() {
-        guard let storageURL else { return }
+        guard let storageURL, !dataFileStatus.isWriteProtected else { return }
         do {
             let data = try JSONEncoder().encode(cards)
             try data.write(to: storageURL, options: .atomic)

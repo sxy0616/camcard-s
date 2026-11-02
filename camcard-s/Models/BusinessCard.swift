@@ -107,4 +107,51 @@ struct BusinessCard: Identifiable, Hashable, Codable {
             createdAt: createdAt
         )
     }
+
+    // MARK: - Codable（向后兼容）
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case originalImagePath
+        case processedImagePath
+        case name
+        case company
+        case jobTitle
+        case mobile
+        case phone
+        case email
+        case website
+        case address
+        case ocrRawText
+        case recognitionStatus
+        case tags
+        case notes
+        case createdAt
+    }
+
+    /// 自定义解码：旧版本（8898562）的 cards.json 不包含 `ocrRawText` 与 `recognitionStatus`，
+    /// 合成解码会因非可选的 `recognitionStatus` 缺失而抛出 `keyNotFound`，导致整个文件无法读取。
+    /// 此处对新字段按业务语义提供缺失值默认，保证旧数据可读；`encode(to:)` 仍由编译器合成。
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        originalImagePath = try container.decodeIfPresent(String.self, forKey: .originalImagePath)
+        processedImagePath = try container.decodeIfPresent(String.self, forKey: .processedImagePath)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        company = try container.decodeIfPresent(String.self, forKey: .company)
+        jobTitle = try container.decodeIfPresent(String.self, forKey: .jobTitle)
+        mobile = try container.decodeIfPresent(String.self, forKey: .mobile)
+        phone = try container.decodeIfPresent(String.self, forKey: .phone)
+        email = try container.decodeIfPresent(String.self, forKey: .email)
+        website = try container.decodeIfPresent(String.self, forKey: .website)
+        address = try container.decodeIfPresent(String.self, forKey: .address)
+        // 旧版尚未引入 OCR：缺失即为“未做过识别”。
+        ocrRawText = try container.decodeIfPresent(String.self, forKey: .ocrRawText)
+        // 旧版没有“待识别”概念，旧数据都是字段完整的正常名片，
+        // 因此缺省为 .recognized（而非 .pending）——依据业务语义，而非为了测试通过。
+        recognitionStatus = try container.decodeIfPresent(RecognitionStatus.self, forKey: .recognitionStatus) ?? .recognized
+        tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
+        notes = try container.decodeIfPresent(String.self, forKey: .notes)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+    }
 }

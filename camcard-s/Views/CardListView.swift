@@ -9,6 +9,8 @@ struct CardListView: View {
     @State private var isSearching = false
     @State private var showScan = false
     @State private var selectedTag: String?
+    /// 用于“开始新名片库”前的二次确认。
+    @State private var showStartFreshConfirmation = false
 
     var body: some View {
         NavigationStack {
@@ -41,6 +43,32 @@ struct CardListView: View {
                     )
                 }
             }
+            .alert(
+                "数据读取失败",
+                isPresented: readErrorAlertBinding
+            ) {
+                if store.dataFileStatus == .backupFailed {
+                    Button("重新尝试备份") { _ = store.retryBackup() }
+                    Button("暂不处理", role: .cancel) { store.dismissDataReadWarning() }
+                } else {
+                    Button("备份后开始新名片库", role: .destructive) { showStartFreshConfirmation = true }
+                    Button("暂不处理", role: .cancel) { store.dismissDataReadWarning() }
+                }
+            } message: {
+                Text(readErrorAlertMessage)
+            }
+            .confirmationDialog(
+                "开始新的名片库？",
+                isPresented: $showStartFreshConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("开始新名片库，保留备份", role: .destructive) {
+                    store.startFreshLibraryAfterBackup()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("旧数据文件已备份。开始新库后当前列表将被清空，之后新增名片才会写入磁盘。")
+            }
         }
     }
 
@@ -51,6 +79,24 @@ struct CardListView: View {
             result = result.filter { $0.tags.contains(selectedTag) }
         }
         return result
+    }
+
+    // MARK: - 数据读取失败告警
+
+    /// 告警显隐由 store 的恢复状态驱动；“暂不处理”只关闭弹窗、不解除写保护。
+    private var readErrorAlertBinding: Binding<Bool> {
+        Binding(
+            get: { store.dataFileStatus.hasUnresolvedReadFailure && !store.dataWarningDismissed },
+            set: { if !$0 { store.dismissDataReadWarning() } }
+        )
+    }
+
+    /// 依据备份是否成功区分提示文案；不向用户暴露系统内部错误细节。
+    private var readErrorAlertMessage: String {
+        if store.dataFileStatus == .backupFailed {
+            return "原有名片数据无法读取，备份也未成功。为避免丢失唯一的数据文件，当前已禁止写入。"
+        }
+        return "原有名片数据无法读取，已成功备份原始文件。应用无法自动恢复这些名片。你可以暂不处理，或在保留备份的前提下开始一个新的名片库。"
     }
 
     // MARK: - 标签筛选栏
