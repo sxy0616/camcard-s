@@ -112,7 +112,7 @@ final class ContactExporterEscapingTests: XCTestCase {
         )
         let data = Data(ContactExporter.vCard(from: card).utf8)
 
-        let contacts = try CNContactVCardSerialization.contactsWithData(data)
+        let contacts = try CNContactVCardSerialization.contacts(with: data)
 
         XCTAssertEqual(contacts.count, 1)
         let contact = try XCTUnwrap(contacts.first)

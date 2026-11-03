@@ -86,6 +86,7 @@ struct CardDetailView: View {
             if card.recognitionStatus == .pending {
                 pendingBanner(for: card)
             }
+            imageSection(for: card)
             basicSection(for: card)
             contactSection(for: card)
             tagsSection(for: card)
@@ -93,6 +94,39 @@ struct CardDetailView: View {
             exportSection(for: card)
             metaSection(for: card)
         }
+    }
+
+    /// 展示原始名片与校正后的名片图片；可点击放大查看。
+    private func imageSection(for card: BusinessCard) -> some View {
+        let original = CardImageStore.load(from: card.originalImagePath)
+        let processed = CardImageStore.load(from: card.processedImagePath)
+        guard original != nil || processed != nil else { return AnyView(EmptyView()) }
+        return AnyView(
+            Section("名片图片") {
+                if let original {
+                    NavigationLink {
+                        zoomableImage(original)
+                    } label: {
+                        Label("查看原始名片", systemImage: "photo.on.rectangle")
+                    }
+                }
+                if let processed {
+                    NavigationLink {
+                        zoomableImage(processed)
+                    } label: {
+                        Label("查看校正后名片", systemImage: "crop.rotate")
+                    }
+                }
+            }
+        )
+    }
+
+    /// 全屏查看图片（可缩放）。
+    private func zoomableImage(_ image: UIImage) -> some View {
+        ZoomableImageView(image: image)
+            .navigationTitle("名片")
+            .navigationBarTitleDisplayMode(.inline)
+            .ignoresSafeArea(edges: .bottom)
     }
 
     private func pendingBanner(for card: BusinessCard) -> some View {

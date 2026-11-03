@@ -5,6 +5,8 @@ import UIKit
 private enum ScanRoute: Hashable {
     /// 图片预览 / 确认。
     case preview
+    /// 名片边界检测与透视校正。
+    case detection
     /// OCR 识别结果。
     case ocr
     /// 人工校正。
@@ -42,9 +44,12 @@ private enum PendingAction {
 /// 由 `CardListView` 以全屏方式呈现，退出（`dismiss`）即返回名片夹。
 struct ScanFlowView: View {
     /// 保存图片、OCR 原始文本与校正后的字段到名片夹（由上层 `CardListView` 负责写入数据层）。
-    var onSave: (UIImage, String, ContactFields) -> Void
+    /// 参数依次为：原始图片、校正后图片、OCR 原始文本、校正后的字段。
+    var onSave: (UIImage, UIImage?, String, ContactFields) -> Void
     /// OCR 服务，默认使用端上 Vision；可注入以便预览/测试。
     var ocrService: OCRService = VisionOCRService()
+    /// 名片边界检测与校正服务，默认使用端上 Vision；可注入以便预览/测试。
+    var detectionService: CardDetectionService = VisionCardDetectionService()
 
     @Environment(\.dismiss) private var dismiss
 
@@ -136,11 +141,22 @@ struct ScanFlowView: View {
                 model: model,
                 onConfirm: {
                     model.confirm()
-                    path.append(.ocr)
+                    path.append(.detection)
                 },
                 onRetake: { restart(from: .camera) },
                 onReselect: { restart(from: .library) },
                 onCancel: { dismiss() }
+            )
+        case .detection:
+            CardDetectionView(
+                model: model,
+                detectionService: detectionService,
+                onConfirm: { correctedImage in
+                    model.setProcessedImage(correctedImage)
+                    path.append(.ocr)
+                },
+                onRetake: { restart(from: .camera) },
+                onReselect: { restart(from: .library) }
             )
         case .ocr:
             OCRRecognizeView(
@@ -153,11 +169,11 @@ struct ScanFlowView: View {
             )
         case .correction:
             CardCorrectionView(
-                image: model.image,
+                image: model.imageForRecognition,
                 rawText: ocrRawText,
                 onSave: { fields in
                     guard let image = model.image else { return }
-                    onSave(image, ocrRawText, fields)
+                    onSave(image, model.processedImage, ocrRawText, fields)
                     dismiss()
                 }
             )
@@ -268,5 +284,5 @@ struct ScanFlowView: View {
 }
 
 #Preview {
-    ScanFlowView { _, _, _ in }
+    ScanFlowView { _, _, _, _ in }
 }

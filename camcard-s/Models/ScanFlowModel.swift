@@ -4,12 +4,11 @@ import UIKit
 
 /// 扫描流程状态机。
 ///
-/// 本阶段（图片获取）只实现前 3 个状态：
+/// 完整阶段：
 /// 1. `idle`       —— 尚未选择图片
 /// 2. `imageReady` —— 已拍摄或从相册选择图片，等待用户确认
-/// 3. `confirmed`  —— 用户已确认图片，准备进入“名片检测”
-///
-/// 第 4 个状态（名片已完成识别与保存）属于后续 OCR / 结构化 / 保存阶段，本阶段不实现。
+/// 3. `confirmed`  —— 用户已确认图片，进入“名片边界检测与校正”
+/// 4. 校正完成后持有 `processedImage`，进入 OCR 与人工校正（由路由层控制）
 ///
 /// 状态与 `image` 只能通过下方方法成对变更，外部不可直接改写，避免状态与图片脱节。
 @Observable
@@ -28,14 +27,26 @@ final class ScanFlowModel {
     /// 当前获取到的名片图片；`idle` 时必为 `nil`。
     private(set) var image: UIImage?
 
+    /// 经边界检测与透视校正后的图片；校正前为 `nil`。
+    private(set) var processedImage: UIImage?
+
     /// 是否已持有图片。
     var hasImage: Bool { image != nil }
+
+    /// 供 OCR 与人工校正使用的图片：优先使用校正图，缺失时回退到原图。
+    var imageForRecognition: UIImage? {
+        processedImage ?? image
+    }
 
     // MARK: - 事件
 
     /// 拍摄或选择图片后进入 `imageReady`。
+    ///
+    /// 进入状态机前先做方向归一化（“方向校正”）：把 EXIF 方向烧制为正立像素，
+    /// 保证预览、边界检测叠画、透视校正与 OCR 都基于同一套正立坐标，不会方向错位。
     func setImage(_ image: UIImage) {
-        self.image = image
+        self.image = ImageNormalizer.upright(image)
+        self.processedImage = nil
         self.stage = .imageReady
     }
 
@@ -45,9 +56,15 @@ final class ScanFlowModel {
         stage = .confirmed
     }
 
+    /// 记录透视校正后的图片。校正图缺失时不做变更。
+    func setProcessedImage(_ processedImage: UIImage) {
+        self.processedImage = processedImage
+    }
+
     /// 放弃当前图片，回到 `idle`（用于“重新拍摄 / 重新选择 / 取消”）。
     func discardImage() {
         image = nil
+        processedImage = nil
         stage = .idle
     }
 }

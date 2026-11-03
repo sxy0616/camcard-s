@@ -1,16 +1,20 @@
-import SwiftUI
 import PhotosUI
+import Photos
+import SwiftUI
 import UIKit
 
-/// 照片选择页：基于 `PHPickerViewController` 从照片库导入一张图片。
+/// 照片选择页：带相册权限流程的照片导入。
 ///
-/// 设计说明：`PHPicker` 在系统独立进程中运行，按 Apple 现行设计**无需照片库访问权限**，
-/// 因此这里没有“相册权限拒绝”分支。若课程验收明确要求相册权限弹窗/拒绝路径，
-/// 需改用 `UIImagePickerController(sourceType: .photoLibrary)` 并补充
-/// `NSPhotoLibraryUsageDescription`（本期未采用，原因见交付说明）。
+/// 与相机页对称，按 `PHAuthorizationStatus` 分别处理：
+/// - 未决定：先请求相册权限；
+/// - 已授权/受限可读：呈现系统照片选择器；
+/// - 被拒绝：显示“前往设置”提示，不打开选择器（用于覆盖课程“相册权限拒绝”测试）；
+/// - 受限：说明设备策略限制，不提供自行开启入口。
 ///
-/// **需要回到 Mac 验证**：真机/模拟器上的照片选择交互、读取失败与取消的区分。
-struct PhotoPickerView: UIViewControllerRepresentable {
+/// 选图组件使用 `UIImagePickerController(sourceType: .photoLibrary)`，其受系统照片库权限约束，
+/// 因此能真实产生“相册权限拒绝”分支（PHPicker 不需权限、无法覆盖该场景）。
+/// 依赖 UIKit / Photos，仅适用于 iOS。**需要回到 Mac/真机验证**权限弹窗与拒绝分支。
+struct PhotoPickerView: View {
     /// 选图成功回调。
     var onPicked: (UIImage) -> Void
     /// 图片读取失败回调（与用户主动取消严格区分）。
@@ -18,22 +22,128 @@ struct PhotoPickerView: UIViewControllerRepresentable {
     /// 用户主动取消选择回调。
     var onCancel: () -> Void
 
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var status: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    /// 是否刚从“系统设置”返回，用于回到前台时刷新授权状态。
+    @State private var isAwaitingSettingsReturn = false
+
+    var body: some View {
+        content
+            .task { await requestAccessIfNeeded() }
+            .onChange(of: scenePhase) { _, newPhase in
+                guard newPhase == .active, isAwaitingSettingsReturn else { return }
+                isAwaitingSettingsReturn = false
+                status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch status {
+        case .authorized, .limited:
+            LibraryPicker(onPicked: onPicked, onFailure: onFailure, onCancel: onCancel)
+        case .notDetermined:
+            notice(
+                icon: "photo.on.rectangle",
+                title: "正在请求相册权限…",
+                detail: "请在弹出的系统提示中允许访问照片。",
+                showsSettingsButton: false
+            )
+        case .denied:
+            notice(
+                icon: "photo.badge.exclamationmark",
+                title: "未获得相册权限",
+                detail: "请在系统设置中允许本应用访问照片后重试。",
+                showsSettingsButton: true
+            )
+        case .restricted:
+            notice(
+                icon: "lock.fill",
+                title: "相册访问受限",
+                detail: "此设备限制了照片访问，例如家长控制或设备管理策略，无法在此处自行开启。",
+                showsSettingsButton: false
+            )
+        @unknown default:
+            notice(
+                icon: "photo.badge.exclamationmark",
+                title: "相册不可用",
+                detail: "暂时无法确定相册权限状态，请稍后重试。",
+                showsSettingsButton: true
+            )
+        }
+    }
+
+    /// 统一的提示页：仅在确有必要时提供“前往设置”入口（如 `.denied`）。
+    private func notice(icon: String, title: String, detail: String, showsSettingsButton: Bool) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: icon)
+                .font(.system(size: 56, weight: .light))
+                .foregroundStyle(.secondary)
+
+            VStack(spacing: 6) {
+                Text(title)
+                    .font(.headline)
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+
+            VStack(spacing: 10) {
+                if showsSettingsButton {
+                    Button("前往设置") { openAppSettings() }
+                        .buttonStyle(.borderedProminent)
+                }
+                Button("取消", action: onCancel)
+                    .buttonStyle(.bordered)
+            }
+        }
+        .padding()
+    }
+
+    /// 首次进入时请求相册权限；已有结果则直接沿用系统状态，不重复弹窗。
+    private func requestAccessIfNeeded() async {
+        guard status == .notDetermined else { return }
+        let newStatus = await withCheckedContinuation { continuation in
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
+                continuation.resume(returning: status)
+            }
+        }
+        status = newStatus
+    }
+
+    /// 打开本应用的系统设置页，但**不**关闭选择页；等待返回前台后再刷新授权。
+    private func openAppSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        isAwaitingSettingsReturn = true
+        UIApplication.shared.open(url)
+    }
+}
+
+/// `UIImagePickerController` 的 SwiftUI 封装，仅用于从照片库选择一张图片。
+///
+/// 与 `CameraPicker` 对称，`sourceType` 固定为 `.photoLibrary`；其行为受系统相册权限约束。
+private struct LibraryPicker: UIViewControllerRepresentable {
+    var onPicked: (UIImage) -> Void
+    var onFailure: (ImageAcquisitionError) -> Void
+    var onCancel: () -> Void
+
     func makeCoordinator() -> Coordinator {
         Coordinator(onPicked: onPicked, onFailure: onFailure, onCancel: onCancel)
     }
 
-    func makeUIViewController(context: Context) -> PHPickerViewController {
-        var configuration = PHPickerConfiguration()
-        configuration.filter = .images
-        configuration.selectionLimit = 1
-        let picker = PHPickerViewController(configuration: configuration)
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
         picker.delegate = context.coordinator
+        picker.sourceType = .photoLibrary
+        picker.mediaTypes = ["public.image"]
         return picker
     }
 
-    func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
 
-    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
         private let onPicked: (UIImage) -> Void
         private let onFailure: (ImageAcquisitionError) -> Void
         private let onCancel: () -> Void
@@ -48,29 +158,27 @@ struct PhotoPickerView: UIViewControllerRepresentable {
             self.onCancel = onCancel
         }
 
-        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-            // 空结果代表用户主动取消，属于取消而非错误。
-            guard let provider = results.first?.itemProvider else {
-                onCancel()
-                return
-            }
-            // 提供了选择但无法按图片读取：属于真实失败。
-            guard provider.canLoadObject(ofClass: UIImage.self) else {
+        func imagePickerController(
+            _ picker: UIImagePickerController,
+            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            if let image = info[.originalImage] as? UIImage {
+                onPicked(image)
+            } else {
                 onFailure(.unreadableImage)
-                return
-            }
-
-            provider.loadObject(ofClass: UIImage.self) { object, error in
-                DispatchQueue.main.async {
-                    if let image = object as? UIImage {
-                        self.onPicked(image)
-                    } else if let error {
-                        self.onFailure(.loadFailed(underlying: error))
-                    } else {
-                        self.onFailure(.unreadableImage)
-                    }
-                }
             }
         }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            onCancel()
+        }
     }
+}
+
+#Preview {
+    PhotoPickerView(
+        onPicked: { _ in },
+        onFailure: { _ in },
+        onCancel: {}
+    )
 }

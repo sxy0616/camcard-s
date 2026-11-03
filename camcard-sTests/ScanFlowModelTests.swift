@@ -111,4 +111,63 @@ final class ScanFlowModelTests: XCTestCase {
         XCTAssertEqual(model.stage, .idle)
         XCTAssertNil(model.image)
     }
+
+    // MARK: - 10. 校正图状态
+
+    /// 设置校正图后，识别用图优先使用校正图。
+    func testImageForRecognitionPrefersProcessedImage() {
+        let model = ScanFlowModel()
+        model.setImage(makeImage())
+        XCTAssertNil(model.processedImage)
+        XCTAssertNotNil(model.imageForRecognition, "校正前应回退到原图")
+
+        let processed = makeImage(size: CGSize(width: 16, height: 16))
+        model.setProcessedImage(processed)
+        XCTAssertNotNil(model.processedImage)
+        XCTAssertEqual(model.imageForRecognition?.size, processed.size, "校正后应优先使用校正图")
+    }
+
+    /// 重新设置原图会清空旧校正图，避免沿用上一次的校正结果。
+    func testSetImageClearsPreviousProcessedImage() {
+        let model = ScanFlowModel()
+        model.setImage(makeImage())
+        model.setProcessedImage(makeImage(size: CGSize(width: 16, height: 16)))
+
+        model.setImage(makeImage(size: CGSize(width: 32, height: 32)))
+        XCTAssertNil(model.processedImage, "换图后必须清空旧校正图")
+    }
+
+    /// 放弃图片会同时清空原图与校正图。
+    func testDiscardImageClearsProcessedImage() {
+        let model = ScanFlowModel()
+        model.setImage(makeImage())
+        model.setProcessedImage(makeImage(size: CGSize(width: 16, height: 16)))
+
+        model.discardImage()
+        XCTAssertNil(model.image)
+        XCTAssertNil(model.processedImage)
+        XCTAssertNil(model.imageForRecognition)
+    }
+
+    // MARK: - 11. 方向校正（EXIF 方向归一化）
+
+    /// 带非 `.up` EXIF 方向的图片进入状态机后应被归一化为正立像素。
+    func testSetImageNormalizesEXIFOrientation() {
+        let model = ScanFlowModel()
+        let cgImage = makeImage(size: CGSize(width: 16, height: 8)).cgImage!
+        let rotated = UIImage(cgImage: cgImage, scale: 1, orientation: .right)
+        XCTAssertNotEqual(rotated.imageOrientation, .up)
+
+        model.setImage(rotated)
+        XCTAssertEqual(model.image?.imageOrientation, .up, "方向校正后应统一为正立像素（.up）")
+    }
+
+    /// 已是 `.up` 的图片归一化是幂等的，不改变尺寸。
+    func testSetImageKeepsUprightImageSize() {
+        let model = ScanFlowModel()
+        let image = makeImage(size: CGSize(width: 16, height: 8))
+        model.setImage(image)
+        XCTAssertEqual(model.image?.imageOrientation, .up)
+        XCTAssertEqual(model.image?.size, image.size)
+    }
 }

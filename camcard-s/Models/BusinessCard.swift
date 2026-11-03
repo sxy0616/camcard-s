@@ -91,9 +91,17 @@ struct BusinessCard: Identifiable, Hashable, Codable {
     ///
     /// 这是“概率性 AI 输出 → 可靠软件数据”的落地点：字段来自用户确认后的 `ContactFields`，
     /// 空字段保持 `nil`，OCR 原始文本仍保留用于后续错误分析。
-    init(imagePath: String?, rawText: String?, fields: ContactFields, createdAt: Date = Date()) {
+    /// 同时记录原始图片与经区域检测/透视校正后的图片路径。
+    init(
+        imagePath: String?,
+        processedImagePath: String? = nil,
+        rawText: String?,
+        fields: ContactFields,
+        createdAt: Date = Date()
+    ) {
         self.init(
             originalImagePath: imagePath,
+            processedImagePath: processedImagePath,
             name: fields.name,
             company: fields.company,
             jobTitle: fields.jobTitle,

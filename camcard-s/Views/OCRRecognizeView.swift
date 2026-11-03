@@ -1,10 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// OCR 识别结果页：对已确认的名片图片执行文字识别，展示**原始文本**，并进入人工校正。
+/// OCR 识别结果页：对**校正后**的名片图片执行文字识别，展示**原始文本**，并进入人工校正。
 ///
 /// 本阶段只产出 OCR 原始文本（`BusinessCard.ocrRawText`），字段解析与人工校正在下一页进行。
-/// 名片区域检测与透视/方向校正尚未实现，因此这里直接对整张图识别，不伪装已完成校正。
 struct OCRRecognizeView: View {
     let model: ScanFlowModel
     let ocrService: OCRService
@@ -42,7 +41,7 @@ struct OCRRecognizeView: View {
 
     @ViewBuilder
     private var previewImage: some View {
-        if let image = model.image {
+        if let image = model.imageForRecognition {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFit()
@@ -126,7 +125,7 @@ struct OCRRecognizeView: View {
 
     /// 执行（或重试）OCR。
     private func runOCR() async {
-        guard let image = model.image else { return }
+        guard let image = model.imageForRecognition else { return }
         phase = .running
         do {
             let text = try await ocrService.recognizeText(in: image)

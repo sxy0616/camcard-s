@@ -32,11 +32,13 @@ struct CardListView: View {
                 }
             }
             .fullScreenCover(isPresented: $showScan) {
-                ScanFlowView { image, rawText, fields in
-                    let path = CardImageStore.save(image)
+                ScanFlowView { image, processedImage, rawText, fields in
+                    let originalPath = CardImageStore.save(image)
+                    let processedPath = processedImage.flatMap { CardImageStore.save($0) }
                     store.add(
                         BusinessCard(
-                            imagePath: path,
+                            imagePath: originalPath,
+                            processedImagePath: processedPath,
                             rawText: rawText.isEmpty ? nil : rawText,
                             fields: fields
                         )
@@ -109,6 +111,15 @@ struct CardListView: View {
                     tagChip("全部", selected: selectedTag == nil) { selectedTag = nil }
                     ForEach(store.allTags, id: \.self) { tag in
                         tagChip(tag, selected: selectedTag == tag) { selectedTag = tag }
+                            // 长按标签可全局删除（对应要求“删除标签”）。
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    store.removeTagGlobally(tag)
+                                    if selectedTag == tag { selectedTag = nil }
+                                } label: {
+                                    Label("删除标签“\(tag)”", systemImage: "trash")
+                                }
+                            }
                     }
                 }
                 .padding(.horizontal)

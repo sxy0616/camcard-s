@@ -30,4 +30,10 @@ enum CardImageStore {
             return nil
         }
     }
+
+    /// 由本地路径读取图片；路径无效或文件不存在返回 `nil`。
+    static func load(from path: String?) -> UIImage? {
+        guard let path, !path.isEmpty else { return nil }
+        return UIImage(contentsOfFile: path)
+    }
 }
