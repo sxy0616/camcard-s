@@ -110,6 +110,10 @@
 | T19 | 导出字段映射 | `ContactExporter` | `ContactExporterTests` / `ContactExporterEscapingTests` |
 | T20 | 异常路径 | 各 View + `ScanFlowModel` | `ScanFlowModelTests` / `CardStoreDataProtectionTests` |
 
+> 字段级抽取准确率的真实评测见 [evaluation.md](evaluation.md)（30 张测试名片，0 幻觉）；
+> 功能三（边界检测/透视校正）的实现说明与回 Mac 验收清单见
+> [功能三-实现与验收.md](功能三-实现与验收.md)。
+
 ## 7. 关键设计决策
 
 1. **方向校正前置**：图片进入 `ScanFlowModel` 即用 `ImageNormalizer.upright` 烧制为正立像素，保证预览、检测叠画、透视校正、OCR 共用同一坐标系。

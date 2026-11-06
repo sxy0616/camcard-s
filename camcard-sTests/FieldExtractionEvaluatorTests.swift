@@ -60,14 +60,12 @@ final class FieldExtractionEvaluatorTests: XCTestCase {
         XCTAssertEqual(report.metricsByField[.name]?.accuracy, 1.0, report.reportText())
     }
 
-    /// 锁定已知的结构性歧义：company / jobTitle 各仅 1 处 miss，其余字段满分。
-    /// 这两个 miss 属于规则解析器的能力边界（"MIT" 缩写大学、生僻职位 "Cardiologist"），
-    /// 已通过人工校正兜底，不构成幻觉。
+    /// 全字段满分：company / jobTitle 也达到 100%（缩写大学 "MIT" 与生僻职位 "Cardiologist" 已补齐规则）。
     func testStructuralFieldCounts() {
         let report = runEvaluate()
-        XCTAssertEqual(report.metricsByField[.company]?.hits, 18, report.reportText())
+        XCTAssertEqual(report.metricsByField[.company]?.hits, 19, report.reportText())
         XCTAssertEqual(report.metricsByField[.company]?.total, 19, report.reportText())
-        XCTAssertEqual(report.metricsByField[.jobTitle]?.hits, 15, report.reportText())
+        XCTAssertEqual(report.metricsByField[.jobTitle]?.hits, 16, report.reportText())
         XCTAssertEqual(report.metricsByField[.jobTitle]?.total, 16, report.reportText())
     }
 

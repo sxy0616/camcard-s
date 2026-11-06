@@ -79,9 +79,10 @@ final class VisionCardDetectionService: CardDetectionService {
     /// 同步执行 Vision 矩形检测（供在后台线程调用）。
     private static func detect(in cgImage: CGImage) throws -> CardBoundary? {
         let request = VNDetectRectanglesRequest()
-        // 名片通常接近矩形；放宽长宽比与最小置信度以适配倾斜/透视。
-        request.minimumAspectRatio = 0.3
-        request.maximumAspectRatio = 1.0
+        // 名片宽高比通常在 0.5 ~ 2.0（横版/竖版皆可）；`aspectRatio` 定义为宽/高，
+        // 上限需 > 1.0 才能覆盖横版名片（如 90×54mm ≈ 1.64）。
+        request.minimumAspectRatio = 0.5
+        request.maximumAspectRatio = 2.0
         request.maximumObservations = 1
         request.minimumConfidence = 0.4
         request.quadratureTolerance = 30

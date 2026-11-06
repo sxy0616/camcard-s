@@ -117,6 +117,8 @@ xcodebuild -project camcard-s.xcodeproj -scheme camcard-s \
 | 规格说明 | [docs/spec.md](docs/spec.md) | 页面清单、状态机、数据 Schema、需求映射、Reference Test Suite 对应 |
 | AI 日志 | [docs/AI-LOG.md](docs/AI-LOG.md) | AI 协作记录、Context Control、AI 能力边界分析 |
 | 错误分析报告 | [docs/error-analysis.md](docs/error-analysis.md) | 识别类 / 构建环境类 / 审计问题类错误的根因与修复 |
+| 字段抽取评测报告 | [docs/evaluation.md](docs/evaluation.md) | 30 张测试名片字段级准确率评测（真实运行结果，0 幻觉） |
+| 功能三实现与验收 | [docs/功能三-实现与验收.md](docs/功能三-实现与验收.md) | 边界检测/透视校正实现说明 + 回 Mac 验收清单 |
 | README | 本文件 | 项目总览、结构、构建、测试 |
 
 ## 已知限制

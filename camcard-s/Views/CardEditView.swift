@@ -73,6 +73,8 @@ struct CardEditView: View {
         updated.website = fields.website
         updated.address = fields.address
         updated.notes = Self.trimmedOrNil(notes)
+        // 编辑并保存即视为用户已人工校正过字段，标记为已识别。
+        updated.recognitionStatus = .recognized
         store.update(updated)
         dismiss()
     }

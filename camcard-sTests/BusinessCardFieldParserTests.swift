@@ -179,4 +179,44 @@ final class BusinessCardFieldParserTests: XCTestCase {
     func testEmptyTextProducesAllNil() {
         XCTAssertEqual(parser.parse(""), ContactFields())
     }
+
+    /// TC11 缩写机构/大学：全大写缩写（如 MIT）应识别为机构/公司，而非人名。
+    func testAcronymOrganization() {
+        let raw = """
+        Professor Michael Brown
+        Department of Physics
+        MIT
+        Tel: 617-555-0100
+        """
+
+        XCTAssertEqual(
+            parser.parse(raw),
+            ContactFields(
+                name: "Michael Brown",
+                company: "MIT",
+                jobTitle: "Professor",
+                phone: "617-555-0100"
+            )
+        )
+    }
+
+    /// TC12 生僻职位：不在原关键词表中的英文职位（如 Cardiologist）应被识别为职位。
+    func testUncommonJobTitle() {
+        let raw = """
+        Dr. Sarah Johnson
+        Cardiologist
+        City Hospital
+        Mobile: 13000005555
+        """
+
+        XCTAssertEqual(
+            parser.parse(raw),
+            ContactFields(
+                name: "Sarah Johnson",
+                company: "City Hospital",
+                jobTitle: "Cardiologist",
+                mobile: "13000005555"
+            )
+        )
+    }
 }

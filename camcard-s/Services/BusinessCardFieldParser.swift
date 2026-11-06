@@ -90,6 +90,13 @@ struct BusinessCardFieldParser {
                 continue
             }
 
+            // 缩写机构/公司（全大写 2~5 字母，如 MIT、IBM、NASA）。
+            // 需先排除职称缩写（CEO/CTO/CFO/COO），它们由下方 isTitleLine 处理。
+            if Self.isAcronymCompany(line), !Self.isTitleLine(line) {
+                companyCandidates.append((line, 2))
+                continue
+            }
+
             // 公司（按关键词强度打分）。
             let score = Self.companyScore(line)
             if score > 0 {
@@ -287,11 +294,21 @@ struct BusinessCardFieldParser {
         return best?.line
     }
 
+    /// 缩写机构/公司：整行全大写拉丁字母、长度 2~5（如 MIT、IBM、NASA）。
+    /// 这类缩写无法靠关键词表覆盖，但作为独立一行通常是机构/公司而非人名
+    /// （人名需要 2~4 个词），职称缩写（CEO 等）已在调用处排除。
+    private static func isAcronymCompany(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard (2...5).contains(trimmed.count) else { return false }
+        return trimmed.allSatisfy { $0.isLetter && $0.isUppercase }
+    }
+
     private static let titleKeywords = [
         "教授", "副教授", "讲师", "教师", "老师", "导师", "经理", "总监", "主管", "主任",
         "院长", "校长", "董事", "总裁", "工程师", "设计师", "顾问", "秘书", "助理", "专员", "组长",
         "ceo", "cto", "cfo", "coo", "president", "professor", "manager", "director",
-        "engineer", "consultant", "specialist", "supervisor", "architect", "analyst", "scientist", "dean", "chair"
+        "engineer", "consultant", "specialist", "supervisor", "architect", "analyst", "scientist", "dean", "chair",
+        "cardiologist", "physician", "surgeon", "researcher", "coordinator", "accountant", "attorney", "principal", "founder"
     ]
 
     private static func isTitleLine(_ line: String) -> Bool {
