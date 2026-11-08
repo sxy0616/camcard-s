@@ -30,7 +30,14 @@ struct PhotoPickerView: View {
 
     var body: some View {
         content
-            .task { await requestAccessIfNeeded() }
+            .task {
+                // iOS 17+ 在 sheet 转场期间弹出的系统权限弹窗可能被丢弃、
+                // 回调不触发而卡在“正在请求权限”；稍作延迟等转场完成再请求。
+                if status == .notDetermined {
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                }
+                await requestAccessIfNeeded()
+            }
             .onChange(of: scenePhase) { _, newPhase in
                 guard newPhase == .active, isAwaitingSettingsReturn else { return }
                 isAwaitingSettingsReturn = false
@@ -103,14 +110,13 @@ struct PhotoPickerView: View {
     }
 
     /// 首次进入时请求相册权限；已有结果则直接沿用系统状态，不重复弹窗。
+    ///
+    /// 用系统 async 版本请求权限；避免手动 `withCheckedContinuation` 在权限弹窗被抑制时
+    /// 回调不触发、导致永久挂起“正在请求权限”。`PHAccessLevel` 没有 `.readOnly`，
+    /// 能读取相册的只有 `.readWrite`（另有 `.addOnly` 仅用于写入）。
     private func requestAccessIfNeeded() async {
         guard status == .notDetermined else { return }
-        let newStatus = await withCheckedContinuation { continuation in
-            PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
-                continuation.resume(returning: status)
-            }
-        }
-        status = newStatus
+        status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
     }
 
     /// 打开本应用的系统设置页，但**不**关闭选择页；等待返回前台后再刷新授权。

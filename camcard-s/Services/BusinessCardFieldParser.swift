@@ -377,7 +377,7 @@ struct BusinessCardFieldParser {
         return trimmed
     }
 
-    private static func isHan(_ character: Character) -> Bool {
+    private nonisolated static func isHan(_ character: Character) -> Bool {
         character.unicodeScalars.allSatisfy { (0x4E00...0x9FFF).contains($0.value) }
     }
 

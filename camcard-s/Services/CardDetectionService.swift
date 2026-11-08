@@ -27,7 +27,7 @@ struct CardBoundary: Equatable {
     }
 
     /// 四个角点是否都在 [0,1] 范围内（防止拖拽越界导致透视矩阵退化）。
-    var isUnitNormalized: Bool {
+    nonisolated var isUnitNormalized: Bool {
         let corners: [CGPoint] = [topLeft, topRight, bottomLeft, bottomRight]
         for point in corners {
             let withinUnit = point.x.isFinite && point.y.isFinite
@@ -77,7 +77,7 @@ final class VisionCardDetectionService: CardDetectionService {
     }
 
     /// 同步执行 Vision 矩形检测（供在后台线程调用）。
-    private static func detect(in cgImage: CGImage) throws -> CardBoundary? {
+    private nonisolated static func detect(in cgImage: CGImage) throws -> CardBoundary? {
         let request = VNDetectRectanglesRequest()
         // 名片宽高比通常在 0.5 ~ 2.0（横版/竖版皆可）；`aspectRatio` 定义为宽/高，
         // 上限需 > 1.0 才能覆盖横版名片（如 90×54mm ≈ 1.64）。
