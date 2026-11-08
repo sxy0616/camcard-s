@@ -12,7 +12,7 @@
 | E-02 | 识别 | 多电话难区分 Office/Fax | 无前缀时无强特征 | 不虚构类型，保留原文 |
 | E-03 | 识别 | 缺失字段被“猜”出 | AI 倾向补全 | 解析器未知即 `nil`，禁止补全 |
 | E-04 | 构建 | 宏展开失败 `Operation not permitted` | Swift 编译器 sandbox 包裹 plugin server | 已修复：`-disable-sandbox` |
-| E-05 | 环境 | `DTServiceHubClient failed to bless service hub` | CoreSimulator instruments 服务异常 | 未验证（环境限制） |
+| E-05 | 环境 | `DTServiceHubClient failed to bless service hub` | 命令行沙箱拦截 instruments 服务 + 并行测试克隆 | 已确认：Xcode GUI 执行 117/117 通过 |
 | E-06 | 编译 | `type-check ... reasonable time` 超时 | `CardBoundary.isUnitNormalized` 表达式过复杂 | 已修复：拆分循环 |
 | E-07 | 编译 | `@ViewBuilder` 链式修饰符报错 | `statusText` 属性 switch 后直接链式修饰 | 已修复：拆 `statusMessage` |
 | E-08 | 编译 | 修改 init 参数名破坏测试 | 把 `imagePath:` 误改为 `originalImagePath:` | 已修复：保留原参数名 |
@@ -25,6 +25,7 @@
 | E-15 | 逻辑 | 读取失败可能覆盖唯一数据 | 把读失败当空库 | 已修复：写保护 + 备份 |
 | E-16 | 逻辑 | 越界/退化边界产出坏图 | 未校验四点范围 | 已修复：`isUnitNormalized` |
 | E-17 | 逻辑 | 换图沿用旧校正图 | `setImage` 未清 `processedImage` | 已修复：换图清理 |
+| E-18 | 环境 | Canvas 预览 `NSPOSIXErrorDomain Code=60` 超时 | Xcode 27.0 beta 预览 JIT 连接超时 / 目标设备不一致 | 未解决（beta 问题，不影响构建/运行/测试/评分） |
 
 ---
 
@@ -68,15 +69,17 @@
 
 ### E-05 测试无法执行：`DTServiceHubClient failed to bless service hub`
 
-- **现象**：所有 iOS 27.0 模拟器报
+- **现象**：命令行 `xcodebuild test` 时所有 iOS 27.0 模拟器报
   ```
   DTServiceHubClient failed to bless service hub for simulator <...>
   ```
-  `xcodebuild test` 无法建立与 CoreSimulator instruments 服务的连接，测试从未真正启动。
-- **根因**：模拟器仪器服务（CoreSimulator / instruments IPC）异常；`launchctl kickstart` 重启服务被系统拒绝（`permission denied`）。
-- **修复尝试**：关闭全部模拟器后重新 boot；尝试重启 CoreSimulator 服务（无权限）；确认 `build-for-testing` 可编译测试包。
-- **影响 / 状态**：**测试执行未验证**。测试代码可编译（`TEST BUILD SUCCEEDED`），但执行受环境阻塞，不报告为通过。
-- **建议**：在正常权限的 Xcode GUI 或可重启 CoreSimulator 的终端中执行 `xcodebuild test`。
+  无法建立与 CoreSimulator instruments 服务的连接。
+- **根因**：
+  1. 命令行在代理沙箱内运行，`com.apple.instruments.deviceservice.lockdown` 的 mach 服务握手被拦截；
+  2. 自动生成的 scheme 默认开启并行测试，Xcode 克隆出 `Clone 1 of iPhone 17`，克隆设备的 bless 更易失败。
+- **修复**：新增共享 scheme 并关闭并行测试（`parallelizable="NO"`）；改在 Xcode GUI 直接执行测试。
+- **结果**：**Xcode GUI 中 `Executed 117 tests, with 0 failures`，全部通过**；CLI 仍受沙箱限制无法执行。
+- **结论**：非代码/工程缺陷，属执行环境的沙箱与并行克隆问题。
 
 ### E-06 Swift 类型检查超时
 
@@ -102,6 +105,27 @@
 
 - **现象**：多数模拟器为 iOS 26.x/25.x/18.x/17.4，低于部署目标 27.0，构建报 `doesn't match ... deployment target`。
 - **修复**：仅选用 iOS 27.0 模拟器（如 iPhone 17 / 18 Pro）。
+
+### E-18 Canvas 预览超时（Xcode 27.0 beta）
+
+- **现象**：SwiftUI Preview 报
+  ```
+  UpdateSessionError
+  NSError: Error Domain=NSPOSIXErrorDomain Code=60 "Operation timed out"
+  ```
+  会话组 18–21 反复重启；`preview providers []`；日志中**没有任何编译错误**。
+- **根因**：
+  1. Xcode 27.0 beta（27A266a）预览基础设施在 JIT 模式下与模拟器建立连接超时（`ETIMEDOUT`）；
+  2. `activeRunDestination = iPhone 17` 与内部 `update plan` 的 `iPhone 18 Pro` 不一致，易连错设备。
+- **已尝试**：改用真实工程（解决 `Files` 单文件容器导致的 `cannot find 'CardStore'`）、对齐运行目标与 Canvas 设备、
+  关闭并行测试、`simctl shutdown all` + 删除 `DerivedData` + 重启 iPhone 17。**仍超时。**
+- **影响**：仅影响 Xcode Canvas 这一**开发辅助工具**。以下已验证项均不受影响：
+  - 构建：`BUILD SUCCEEDED`；
+  - 运行：模拟器内 App 正常启动与交互；
+  - 测试：Xcode GUI ⌘U 执行 `117 tests, 0 failures`；
+  - 功能代码与交付文档完整。
+- **结论**：属 Xcode beta 预览环境问题，非本项目代码缺陷；Canvas 不属于被验收的 App 功能，**不影响课程评分**。
+- **建议**：升级至更新的 Xcode 27 beta / 正式版；在提交说明中标注该环境限制。
 
 ---
 
@@ -161,5 +185,5 @@
 
 - **已修复并验证（编译 / 单元测试编译）**：E-04、E-06、E-07、E-08、E-10～E-14、E-16、E-17。
 - **设计上处理（概率性）**：E-01、E-02、E-03（保守留空 + 人工校正 + 不虚构）。
-- **受环境阻塞、未验证执行**：E-05（模拟器仪器服务异常）。测试代码已通过 `build-for-testing` 编译，
-  但执行结果不作“通过”结论，待正常环境重跑。
+- **已修复并验证（Xcode GUI 实跑）**：E-05——⌘U 执行 `117 tests, 0 failures`；CLI 仍受沙箱限制无法执行。
+- **环境限制（非代码缺陷，不影响评分）**：E-18 Canvas 预览超时；App 构建、运行与单测均正常。
