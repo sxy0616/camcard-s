@@ -1,63 +1,106 @@
 import SwiftUI
 
-/// 名片列表中的单行摘要视图。
+/// 名片列表中的单行摘要视图：缩略图 + 姓名 + 公司/职位 + 首要电话。
 ///
-/// 展示姓名、公司、职位。所有字段都可能为空，使用合理的占位文本，避免布局塌陷。
-/// 待识别（`pending`）名片以“待识别”徽标提示，说明字段尚未识别。
+/// 所有字段都可能为空，使用占位文本避免布局塌陷；待补录名片以橙色徽标提示。
 struct CardRowView: View {
     let card: BusinessCard
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(displayName)
-                    .font(.headline)
-                if card.recognitionStatus == .pending {
-                    pendingBadge
-                }
-            }
+        HStack(alignment: .center, spacing: 12) {
+            CardThumbnail(card: card, size: CGSize(width: 58, height: 42))
 
-            HStack(spacing: 6) {
-                if let company = card.company, !company.isEmpty {
-                    Text(company)
-                        .font(.subheadline)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(displayName)
+                        .font(.system(size: 17, weight: .semibold))
+                        .lineLimit(1)
+
+                    if card.recognitionStatus == .pending {
+                        pendingBadge
+                    }
+                }
+
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                if let jobTitle = card.jobTitle, !jobTitle.isEmpty {
-                    Text("· \(jobTitle)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+
+                if let primaryPhone = card.primaryPhone, !primaryPhone.isEmpty {
+                    Text(primaryPhone)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
                         .lineLimit(1)
                 }
             }
 
-            if let mobile = card.mobile, !mobile.isEmpty {
-                Text(mobile)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Spacer(minLength: 0)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
     }
 
-    /// 姓名缺失时的占位。待识别名片显示“未命名名片”，由徽标提示其状态。
     private var displayName: String {
-        if let name = card.name, !name.isEmpty {
-            return name
-        }
-        return card.recognitionStatus == .pending ? "未命名名片" : "（未填写姓名）"
+        if let name = card.name, !name.isEmpty { return name }
+        return card.recognitionStatus == .pending ? "未填写姓名" : "（未填写姓名）"
     }
 
-    /// “待识别”状态徽标。
+    /// 公司 · 职位；缺一项时只显示另一项。
+    private var subtitle: String? {
+        let parts = [card.company, card.jobTitle]
+            .compactMap { value -> String? in
+                guard let value, !value.isEmpty else { return nil }
+                return value
+            }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private var pendingBadge: some View {
-        Text("待识别")
+        Text("待补录")
             .font(.caption2.weight(.medium))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Color.orange.opacity(0.15))
-            .foregroundStyle(.orange)
+            .background(BrandTheme.pending.opacity(0.14))
+            .foregroundStyle(BrandTheme.pending)
             .clipShape(Capsule())
+    }
+}
+
+/// 名片缩略图：优先显示校正后的图片，无图时显示姓名首字渐变块。
+struct CardThumbnail: View {
+    let card: BusinessCard
+    var size: CGSize = CGSize(width: 58, height: 42)
+
+    var body: some View {
+        Group {
+            if let image = CardImageStore.load(from: card.processedImagePath ?? card.originalImagePath) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    BrandTheme.avatarGradient
+                    Text(initial)
+                        .font(.system(size: min(size.width, size.height) * 0.42, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.black.opacity(0.06), lineWidth: 0.5)
+        }
+    }
+
+    private var initial: String {
+        guard let name = card.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+            return "名"
+        }
+        return String(name.prefix(1))
     }
 }
 

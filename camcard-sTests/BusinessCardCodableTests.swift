@@ -83,6 +83,41 @@ final class BusinessCardCodableTests: XCTestCase {
         XCTAssertEqual(card.createdAt, Date(timeIntervalSinceReferenceDate: 700_000_000))
     }
 
+    /// 旧版单值字段 `mobile` / `email` 解码后迁移为 `phones` / `emails` 数组。
+    func testLegacySingleValueFieldsMigrateToArrays() throws {
+        let cards = try JSONDecoder().decode([BusinessCard].self, from: try legacyJSONData())
+        let card = try XCTUnwrap(cards.first)
+
+        XCTAssertEqual(card.phones, [PhoneEntry(label: .mobile, number: "13800001111")])
+        XCTAssertEqual(card.emails, ["david@example.com"])
+        XCTAssertEqual(card.primaryPhone, "13800001111")
+        XCTAssertEqual(card.mobile, "13800001111")
+        XCTAssertEqual(card.email, "david@example.com")
+    }
+
+    /// 多值数组编码后再解码，顺序与内容保持不变。
+    func testMultiValueArraysRoundTrip() throws {
+        let card = BusinessCard(
+            name: "王小明",
+            phones: [
+                PhoneEntry(label: .mobile, number: "13800000001"),
+                PhoneEntry(label: .work, number: "021-66668888"),
+                PhoneEntry(label: .fax, number: "021-66668899"),
+                PhoneEntry(label: .other, number: "400-800-1234")
+            ],
+            emails: ["wangxm@zhilian.example.cn", "xiaoming.wang@example.com"]
+        )
+
+        let data = try JSONEncoder().encode([card])
+        let decoded = try XCTUnwrap(try JSONDecoder().decode([BusinessCard].self, from: data).first)
+
+        XCTAssertEqual(decoded.phones.count, 4)
+        XCTAssertEqual(decoded.phones.map(\.label), [.mobile, .work, .fax, .other])
+        XCTAssertEqual(decoded.phones.map(\.number), card.phones.map(\.number))
+        XCTAssertEqual(decoded.emails, card.emails)
+        XCTAssertEqual(decoded, card)
+    }
+
     // MARK: - 分别缺失新增字段
 
     /// 缺少 ocrRawText（recognitionStatus 存在）→ 解码成功，ocrRawText 为 nil。

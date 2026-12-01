@@ -18,9 +18,9 @@ final class BusinessCardStatusTests: XCTestCase {
     }
 
     /// 待识别名片仍正常进入列表，并可被搜索/更新。
-    func testPendingCardEntersListAndCanBeUpdatedToRecognized() {
+    func testPendingCardEntersListAndCanBeUpdatedToRecognized() throws {
         let store = CardStore()
-        var card = store.add(BusinessCard(originalImagePath: "/tmp/scan.jpg", recognitionStatus: .pending))
+        var card = try store.add(BusinessCard(originalImagePath: "/tmp/scan.jpg", recognitionStatus: .pending))
 
         // 关键词为空时返回全部，待识别名片不丢失。
         XCTAssertEqual(store.search(keyword: "").count, 1)
@@ -30,7 +30,7 @@ final class BusinessCardStatusTests: XCTestCase {
         card.name = "陈大卫"
         card.company = "ABC 科技"
         card.recognitionStatus = .recognized
-        store.update(card)
+        try store.update(card)
 
         XCTAssertEqual(store.cards.first?.recognitionStatus, .recognized)
         XCTAssertEqual(store.search(keyword: "陈大卫").count, 1)

@@ -4,22 +4,117 @@ import Foundation
 ///
 /// 每个字段都可为 `nil`，表示“名片上无法确认”。解析结果**只来自名片上实际出现的信息**，
 /// 不会因为“名片通常都有官网”之类的先验而补全。
+///
+/// 联系方式为多值：`phones` / `emails` 是事实源，`mobile` / `phone` / `fax` / `email`
+/// 是兼容既有调用方的单值访问器（取第一条对应类型）。
 struct ContactFields: Equatable {
     var name: String?
     var company: String?
     var jobTitle: String?
-    var mobile: String?
-    var phone: String?
-    var email: String?
     var website: String?
     var address: String?
+    var phones: [PhoneEntry]
+    var emails: [String]
+
+    init(
+        name: String? = nil,
+        company: String? = nil,
+        jobTitle: String? = nil,
+        mobile: String? = nil,
+        phone: String? = nil,
+        email: String? = nil,
+        website: String? = nil,
+        address: String? = nil,
+        phones: [PhoneEntry] = [],
+        emails: [String] = []
+    ) {
+        self.name = name
+        self.company = company
+        self.jobTitle = jobTitle
+        self.website = website
+        self.address = address
+
+        var phoneValues: [PhoneEntry] = []
+        if let mobile = Self.nonEmpty(mobile) {
+            phoneValues.append(PhoneEntry(label: .mobile, number: mobile))
+        }
+        if let phone = Self.nonEmpty(phone) {
+            phoneValues.append(PhoneEntry(label: .work, number: phone))
+        }
+        phoneValues.append(contentsOf: phones.filter { Self.nonEmpty($0.number) != nil })
+        self.phones = phoneValues
+
+        var emailValues: [String] = []
+        if let email = Self.nonEmpty(email) {
+            emailValues.append(email)
+        }
+        emailValues.append(contentsOf: emails.compactMap(Self.nonEmpty))
+        self.emails = emailValues
+    }
+
+    var mobile: String? {
+        get { phones.first(where: { $0.label == .mobile })?.number }
+        set { replacePrimaryPhone(label: .mobile, with: newValue) }
+    }
+
+    var phone: String? {
+        get { phones.first(where: { $0.label == .work })?.number }
+        set { replacePrimaryPhone(label: .work, with: newValue) }
+    }
+
+    var fax: String? {
+        get { phones.first(where: { $0.label == .fax })?.number }
+        set { replacePrimaryPhone(label: .fax, with: newValue) }
+    }
+
+    var email: String? {
+        get { emails.first }
+        set {
+            if let value = Self.nonEmpty(newValue) {
+                if emails.isEmpty {
+                    emails = [value]
+                } else {
+                    emails[0] = value
+                }
+            } else if !emails.isEmpty {
+                emails.removeFirst()
+            }
+        }
+    }
+
+    /// 是否至少填写了一个字段（空表单保存时用于标记“待补录”）。
+    var hasAnyValue: Bool {
+        let textFields = [name, company, jobTitle, website, address]
+        if textFields.contains(where: { Self.nonEmpty($0) != nil }) { return true }
+        if phones.contains(where: { Self.nonEmpty($0.number) != nil }) { return true }
+        return emails.contains(where: { Self.nonEmpty($0) != nil })
+    }
+
+    private mutating func replacePrimaryPhone(label: PhoneLabel, with value: String?) {
+        if let value = Self.nonEmpty(value) {
+            if let index = phones.firstIndex(where: { $0.label == label }) {
+                phones[index].number = value
+            } else {
+                phones.insert(PhoneEntry(label: label, number: value), at: 0)
+            }
+        } else if let index = phones.firstIndex(where: { $0.label == label }) {
+            phones.remove(at: index)
+        }
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
 }
 
 /// 将 OCR 原始文本解析为结构化联系人字段的**规则解析器**。
 ///
 /// 设计要点：
 /// - 纯规则、无大模型、可离线、结果可复现，便于单元测试与错误分析。
-/// - **绝不臆造**：无法确认的字段返回 `nil`；标签无法判断归属的号码（如传真号）宁可丢弃也不误填。
+/// - **绝不臆造**：无法确认的字段返回 `nil`；无标签号码保留为 `.other`，不按出现顺序猜“手机/办公”。
+/// - 统一剥离名片上的字段标签（`Company:` / `Title:` / `Addr:` 等），标签不进入字段值。
 /// - 本解析器只承担“AI 结构化”环节，其结果仍需人工校正后才是最终数据（Human-in-the-Loop）。
 struct BusinessCardFieldParser {
 
@@ -33,37 +128,37 @@ struct BusinessCardFieldParser {
             .filter { !$0.isEmpty }
 
         // 第一遍：可直接判定的邮箱 / 网址 / 带标签的电话号码。
+        // 同一行出现多个邮箱或多个号码时全部保留（多值名片很常见）。
         var leftovers: [String] = []
         for line in lines {
             var recognized = false
 
-            if fields.email == nil, let email = Self.firstMatch(of: Self.emailRegex, in: line) {
-                fields.email = email
+            for email in Self.matches(of: Self.emailRegex, in: line) {
+                Self.appendEmail(email, to: &fields.emails)
                 recognized = true
             }
-            if fields.website == nil, let site = Self.website(in: line) {
-                fields.website = site
+            if let site = Self.website(in: line) {
+                if fields.website == nil { fields.website = site }
                 recognized = true
             }
-            if let (kind, number) = Self.labelledPhone(in: line) {
-                recognized = true
-                switch kind {
-                case .mobile: if fields.mobile == nil { fields.mobile = number }
-                case .office: if fields.phone == nil { fields.phone = number }
-                case .fax: break // 数据模型无传真字段：丢弃，绝不误填为手机/办公电话
+            if let (kind, numbers) = Self.labelledPhones(in: line) {
+                for number in numbers {
+                    Self.appendPhone(number, label: kind, to: &fields.phones)
                 }
+                recognized = true
             }
 
             if !recognized { leftovers.append(line) }
         }
 
-        // 第二遍：地址。
+        // 第二遍：地址；同时丢弃无对应字段的元数据行（部门/邮编），避免污染姓名与地址。
         var rest: [String] = []
         for line in leftovers {
-            if fields.address == nil, let address = Self.address(in: line) {
-                fields.address = address
+            guard let stripped = Self.strippingFieldLabels(line) else { continue }
+            if let address = Self.address(in: stripped) {
+                if fields.address == nil { fields.address = address }
             } else {
-                rest.append(line)
+                rest.append(stripped)
             }
         }
 
@@ -82,11 +177,9 @@ struct BusinessCardFieldParser {
                 continue
             }
 
-            // 无标签的纯号码：依次填入手机 / 办公电话。
+            // 无标签的号码：保留为“未标注电话”，不再按出现顺序猜手机/办公。
             if Self.isBarePhoneNumber(line) {
-                let number = Self.normalizedNumber(line)
-                if fields.mobile == nil { fields.mobile = number }
-                else if fields.phone == nil { fields.phone = number }
+                Self.appendPhone(Self.normalizedNumber(line), label: .other, to: &fields.phones)
                 continue
             }
 
@@ -127,6 +220,12 @@ struct BusinessCardFieldParser {
             fields.name = nameCandidates.first
         }
 
+        // 同图一致性纠错：OCR 可能把邮箱域名多/少打一个字母（如 zhillian / zhilian）。
+        // 仅当与名片上的官网域名只差一个字符时对齐，且不改变用户名部分。
+        if let site = fields.website {
+            fields.emails = fields.emails.map { Self.correctedEmailDomain($0, website: site) }
+        }
+
         return fields
     }
 
@@ -140,49 +239,61 @@ struct BusinessCardFieldParser {
         pattern: "\\+?\\d[\\d\\s\\-().]{4,}\\d"
     )
 
-    private static func firstMatch(of regex: NSRegularExpression, in text: String) -> String? {
+    private static func matches(of regex: NSRegularExpression, in text: String) -> [String] {
         let range = NSRange(text.startIndex..., in: text)
-        guard let match = regex.firstMatch(in: text, range: range),
-              let matchRange = Range(match.range, in: text) else {
-            return nil
+        return regex.matches(in: text, range: range).compactMap { match in
+            Range(match.range, in: text).map { String(text[$0]) }
         }
-        return String(text[matchRange])
     }
 
     // MARK: - 电话
-
-    private enum PhoneKind { case mobile, office, fax }
 
     private static let mobileLabels = ["mobile", "手机", "移动电话", "手机号", "手机号码", "cell", "mob"]
     private static let faxLabels = ["fax", "传真"]
     private static let officeLabels = ["tel", "telephone", "电话", "办公", "座机", "公司电话", "工作电话", "office", "work"]
 
-    private static func labelledPhone(in line: String) -> (PhoneKind, String)? {
+    private static func labelledPhones(in line: String) -> (PhoneLabel, [String])? {
         let lower = line.lowercased()
-        let kind: PhoneKind
+        let label: PhoneLabel
         if mobileLabels.contains(where: { lower.contains($0) }) {
-            kind = .mobile
+            label = .mobile
         } else if faxLabels.contains(where: { lower.contains($0) }) {
-            kind = .fax
+            label = .fax
         } else if officeLabels.contains(where: { lower.contains($0) }) {
-            kind = .office
+            label = .work
         } else {
             return nil
         }
-        guard let number = firstNumber(in: line) else { return nil }
-        return (kind, number)
+        let numbers = numbers(in: line)
+        guard !numbers.isEmpty else { return nil }
+        return (label, numbers)
     }
 
-    private static func firstNumber(in text: String) -> String? {
-        guard let raw = firstMatch(of: numberRegex, in: text) else { return nil }
-        guard raw.filter(\.isNumber).count >= 7 else { return nil }
-        return normalizedNumber(raw)
+    private static func numbers(in text: String) -> [String] {
+        matches(of: numberRegex, in: text).compactMap { raw in
+            guard raw.filter(\.isNumber).count >= 7 else { return nil }
+            return normalizedNumber(raw)
+        }
     }
 
     private static func normalizedNumber(_ text: String) -> String {
         text.split(whereSeparator: { $0 == " " || $0 == "\t" })
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func appendPhone(_ number: String, label: PhoneLabel, to phones: inout [PhoneEntry]) {
+        let digits = number.filter(\.isNumber)
+        guard !digits.isEmpty else { return }
+        guard !phones.contains(where: { $0.number.filter(\.isNumber) == digits }) else { return }
+        phones.append(PhoneEntry(label: label, number: number))
+    }
+
+    private static func appendEmail(_ email: String, to emails: inout [String]) {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard !emails.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) else { return }
+        emails.append(trimmed)
     }
 
     private static func isBarePhoneNumber(_ line: String) -> Bool {
@@ -230,9 +341,93 @@ struct BusinessCardFieldParser {
         return token
     }
 
+    /// 取网站的主机名（去掉协议、`www.`、路径与末尾标点），用于邮箱域名一致性校验。
+    private static func websiteHost(_ website: String) -> String {
+        var host = website.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        host = host.replacingOccurrences(of: "https://", with: "")
+            .replacingOccurrences(of: "http://", with: "")
+        host = host.split(separator: "/").first.map(String.init) ?? host
+        host = host.trimmingCharacters(in: CharacterSet(charactersIn: "。.,;:：、"))
+        if host.hasPrefix("www.") {
+            host.removeFirst(4)
+        }
+        return host
+    }
+
+    /// 只修正“域名比官网多/少一个字符”的 OCR 错字，例如 `zhillian` → `zhilian`。
+    /// 不改变用户名部分，也不做模糊匹配；其余情况原样返回。
+    private static func correctedEmailDomain(_ email: String, website: String) -> String {
+        let parts = email.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return email }
+        let local = String(parts[0])
+        let domain = String(parts[1])
+        let host = websiteHost(website)
+        guard !local.isEmpty, !host.isEmpty,
+              domain.lowercased() != host,
+              shareTLD(domain.lowercased(), host),
+              isSingleExtraCharacter(domain.lowercased(), host) || isSingleExtraCharacter(host, domain.lowercased())
+        else {
+            return email
+        }
+        return "\(local)@\(host)"
+    }
+
+    private static func shareTLD(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.split(separator: ".").last?.lowercased() == rhs.split(separator: ".").last?.lowercased()
+    }
+
+    /// `longer` 是否只比 `shorter` 多一个字符（插入一个字符即可得到 `longer`）。
+    private static func isSingleExtraCharacter(_ longer: String, _ shorter: String) -> Bool {
+        guard longer.count == shorter.count + 1 else { return false }
+        var longIndex = longer.startIndex
+        var shortIndex = shorter.startIndex
+        var skipped = false
+        while longIndex < longer.endIndex {
+            if shortIndex < shorter.endIndex, longer[longIndex] == shorter[shortIndex] {
+                longIndex = longer.index(after: longIndex)
+                shortIndex = shorter.index(after: shortIndex)
+            } else if skipped {
+                return false
+            } else {
+                skipped = true
+                longIndex = longer.index(after: longIndex)
+            }
+        }
+        return skipped
+    }
+
+    // MARK: - 标签剥离
+
+    /// 名片上常见但模型没有对应字段、必须整行忽略的标签（部门、邮编）。
+    private static let ignorableLabels = [
+        "dept:", "dept：", "department:", "department：", "部门：", "部门:",
+        "zip:", "zip：", "zip code:", "postal:", "postal code:", "邮编：", "邮编:"
+    ]
+
+    /// 需要剥离后继续参与公司/职位/姓名判断的标签。
+    private static let valueLabels = [
+        "company:", "company：", "公司：", "公司:", "org:", "org：", "organization:",
+        "title:", "title：", "职位：", "职位:", "position:", "name:", "name：", "姓名：", "姓名:"
+    ]
+
+    /// 去掉行首字段标签。
+    /// - 返回 `nil` 表示该行是模型无关的元数据，应整行忽略。
+    /// - 返回去标签后的文本，供后续公司/职位/姓名判定使用。
+    private static func strippingFieldLabels(_ line: String) -> String? {
+        let lower = line.lowercased()
+        if ignorableLabels.contains(where: { lower.hasPrefix($0) }) {
+            return nil
+        }
+        for label in valueLabels where lower.hasPrefix(label) {
+            return String(line.dropFirst(label.count))
+                .trimmingCharacters(in: CharacterSet(charactersIn: ":： \t"))
+        }
+        return line
+    }
+
     // MARK: - 地址
 
-    private static let addressLabels = ["地址", "address", "add:", "add."]
+    private static let addressLabels = ["地址", "address", "addr:", "addr：", "add:", "add."]
     private static let postalLabels = ["邮编", "postal", "zip"]
     private static let streetKeywords = [
         "road", "street", "ave", "avenue", "blvd", "boulevard", "lane", "drive", "court",
@@ -362,11 +557,25 @@ struct BusinessCardFieldParser {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, trimmed.rangeOfCharacter(from: .decimalDigits) == nil else { return nil }
 
-        // 中文姓名：2~5 个汉字（允许间隔号）。
+        // 中文姓名：行首 2~5 个汉字；允许尾部夹杂 OCR 噪声（如“王小明 BB”）。
+        let characters = Array(trimmed)
+        var hanCount = 0
+        while hanCount < characters.count, isHan(characters[hanCount]) {
+            hanCount += 1
+        }
+        if (2...5).contains(hanCount) {
+            let remainder = String(characters[hanCount...]).trimmingCharacters(in: .whitespaces)
+            // 仅当尾部不再包含汉字时才接受，避免把“上海智联科技有限公司”这类长公司名截断成姓名。
+            if !remainder.contains(where: isHan) {
+                return String(characters[0..<hanCount])
+            }
+        }
+
+        // 间隔号分隔的中文姓名（如“阿卜杜拉·买买提”）仍按整行纯中文处理。
         let compact = trimmed.filter { !$0.isWhitespace }
         if compact.allSatisfy({ isHan($0) || $0 == "·" || $0 == "•" }) {
-            let hanCount = compact.filter(isHan).count
-            return (2...5).contains(hanCount) ? trimmed : nil
+            let hanTotal = compact.filter(isHan).count
+            return (2...5).contains(hanTotal) ? trimmed : nil
         }
 
         // 英文姓名：2~4 个词，均为拉丁词且首字母大写。单个单词不足以确认，返回 nil。

@@ -1,29 +1,44 @@
 import SwiftUI
+import UIKit
 
-/// 名片详情页：展示结构化字段、标签、备注，并支持编辑、删除、拨号/邮件/网站跳转与 vCard 导出。
+/// 名片详情页：仿名片全能王布局——名片大图、姓名信息、四宫格操作条、分组字段与联系人导出。
 ///
 /// 数据从 `CardStore` 实时查询（以 `card.id` 为准），确保编辑后详情页能立即刷新。
 struct CardDetailView: View {
-    /// 初始名片引用（用于定位 id）。
     let card: BusinessCard
     let store: CardStore
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
 
     @State private var showEdit = false
     @State private var showDeleteConfirmation = false
     @State private var showTagAdd = false
     @State private var newTagName = ""
+    @State private var showZoom = false
+    @State private var vCardURL: URL?
+    @State private var isSavingContact = false
+    @State private var contactAlert: ContactAlert?
+    @State private var operationError: String?
+
+    /// 通讯录写入结果提示。
+    private struct ContactAlert: Identifiable {
+        let id = UUID()
+        let title: String
+        let message: String
+        let offersSettings: Bool
+    }
 
     var body: some View {
         Group {
             if let current = currentCard {
-                form(for: current)
+                detailContent(for: current)
             } else {
                 ContentUnavailableView("名片已删除", systemImage: "person.crop.square.badge.xmark")
             }
         }
-        .navigationTitle(title)
+        .background(BrandTheme.background)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -32,12 +47,16 @@ struct CardDetailView: View {
                 } label: {
                     Label("编辑", systemImage: "square.and.pencil")
                 }
-                Button {
-                    showDeleteConfirmation = true
+                Menu {
+                    Button(role: .destructive) {
+                        showDeleteConfirmation = true
+                    } label: {
+                        Label("删除名片", systemImage: "trash")
+                    }
                 } label: {
-                    Label("删除", systemImage: "trash")
+                    Image(systemName: "ellipsis.circle")
                 }
-                .foregroundStyle(.red)
+                .accessibilityLabel("更多操作")
             }
         }
         .navigationDestination(isPresented: $showEdit) {
@@ -46,203 +65,469 @@ struct CardDetailView: View {
             }
         }
         .confirmationDialog("确定删除这张名片吗？", isPresented: $showDeleteConfirmation, titleVisibility: .visible) {
-            Button("删除名片", role: .destructive) {
-                if let current = currentCard {
-                    store.delete(current)
-                }
-                dismiss()
-            }
+            Button("删除名片", role: .destructive) { deleteCurrentCard() }
             Button("取消", role: .cancel) {}
         }
         .alert("添加标签", isPresented: $showTagAdd) {
             TextField("标签名", text: $newTagName)
             Button("添加") {
-                if let current = currentCard {
-                    store.addTag(newTagName, to: current)
-                }
+                addTag(newTagName)
                 newTagName = ""
             }
             Button("取消", role: .cancel) { newTagName = "" }
+        }
+        .alert(
+            "操作失败",
+            isPresented: Binding(
+                get: { operationError != nil },
+                set: { if !$0 { operationError = nil } }
+            )
+        ) {
+            Button("好", role: .cancel) { operationError = nil }
+        } message: {
+            Text(operationError ?? "")
+        }
+        .fullScreenCover(isPresented: $showZoom) {
+            NavigationStack {
+                Group {
+                    if let image = zoomImage {
+                        ZoomableImageView(image: image)
+                    }
+                }
+                .background(Color.black)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("完成") { showZoom = false }
+                            .foregroundStyle(.white)
+                    }
+                }
+                .toolbarBackground(.black, for: .navigationBar)
+                .toolbarColorScheme(.dark, for: .navigationBar)
+            }
+        }
+        .task(id: currentCard) {
+            guard let current = currentCard else { return }
+            vCardURL = try? ContactExporter.temporaryFileURL(for: current)
         }
     }
 
     // MARK: - 数据
 
-    /// 从 store 实时取最新名片，保证编辑后刷新。
     private var currentCard: BusinessCard? {
         store.cards.first { $0.id == card.id }
     }
 
-    private var title: String {
-        if let name = currentCard?.name, !name.isEmpty { return name }
-        return "名片详情"
+    private var displayImage: UIImage? {
+        guard let current = currentCard else { return nil }
+        return CardImageStore.load(from: current.processedImagePath ?? current.originalImagePath)
     }
 
-    // MARK: - 表单
+    private var zoomImage: UIImage? { displayImage }
+
+    // MARK: - 主体
+
+    private func detailContent(for card: BusinessCard) -> some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                if card.recognitionStatus == .pending {
+                    pendingBanner
+                }
+
+                if let image = displayImage {
+                    Button {
+                        showZoom = true
+                    } label: {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxHeight: 210)
+                            .frame(maxWidth: .infinity)
+                            .background(Color.white)
+                            .clipShape(RoundedRectangle(cornerRadius: BrandTheme.cornerRadius, style: .continuous))
+                            .shadow(color: .black.opacity(0.10), radius: 14, y: 7)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                }
+
+                nameBlock(for: card)
+                quickActions(for: card)
+                contactCard(for: card)
+                exportCard(for: card)
+                tagsCard(for: card)
+                if let notes = card.notes, !notes.isEmpty {
+                    notesCard(notes)
+                }
+                metaSection(for: card)
+                deleteButton
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 28)
+        }
+    }
+
+    private var pendingBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundStyle(BrandTheme.pending)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("这张名片尚未补全")
+                    .font(.subheadline.weight(.semibold))
+                Text("识别结果为空，点击「编辑」补录联系人信息。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(12)
+        .background(BrandTheme.pending.opacity(0.1))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func nameBlock(for card: BusinessCard) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(card.name?.isEmpty == false ? card.name! : "未填写姓名")
+                .font(.system(size: 27, weight: .bold))
+                .foregroundStyle(card.name?.isEmpty == false ? .primary : .secondary)
+
+            let subtitle = [card.company, card.jobTitle]
+                .compactMap { value -> String? in
+                    guard let value, !value.isEmpty else { return nil }
+                    return value
+                }
+                .joined(separator: " · ")
+
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 4)
+    }
+
+    // MARK: - 快捷操作
+
+    private func quickActions(for card: BusinessCard) -> some View {
+        HStack(spacing: 0) {
+            quickAction(title: "电话", systemImage: "phone.fill", url: Self.telURL(card.primaryPhone))
+            quickAction(title: "短信", systemImage: "message.fill", url: Self.smsURL(card.primaryPhone))
+            quickAction(title: "邮件", systemImage: "envelope.fill", url: Self.mailURL(card.email))
+            shareAction
+        }
+        .padding(.vertical, 14)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: BrandTheme.cornerRadius, style: .continuous))
+    }
 
     @ViewBuilder
-    private func form(for card: BusinessCard) -> some View {
-        Form {
-            if card.recognitionStatus == .pending {
-                pendingBanner(for: card)
+    private func quickAction(title: String, systemImage: String, url: URL?) -> some View {
+        if let url {
+            Link(destination: url) {
+                quickActionLabel(title: title, systemImage: systemImage, enabled: true)
             }
-            imageSection(for: card)
-            basicSection(for: card)
-            contactSection(for: card)
-            tagsSection(for: card)
-            notesSection(for: card)
-            exportSection(for: card)
-            metaSection(for: card)
+            .frame(maxWidth: .infinity)
+        } else {
+            quickActionLabel(title: title, systemImage: systemImage, enabled: false)
+                .frame(maxWidth: .infinity)
         }
     }
 
-    /// 展示原始名片与校正后的名片图片；可点击放大查看。
-    private func imageSection(for card: BusinessCard) -> some View {
-        let original = CardImageStore.load(from: card.originalImagePath)
-        let processed = CardImageStore.load(from: card.processedImagePath)
-        guard original != nil || processed != nil else { return AnyView(EmptyView()) }
-        return AnyView(
-            Section("名片图片") {
-                if let original {
-                    NavigationLink {
-                        zoomableImage(original)
-                    } label: {
-                        Label("查看原始名片", systemImage: "photo.on.rectangle")
+    private func quickActionLabel(title: String, systemImage: String, enabled: Bool) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.system(size: 18))
+                .foregroundStyle(enabled ? BrandTheme.blue : Color.secondary.opacity(0.4))
+                .frame(width: 42, height: 42)
+                .background((enabled ? BrandTheme.blue : Color.secondary).opacity(0.1))
+                .clipShape(Circle())
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(enabled ? .primary : .tertiary)
+        }
+    }
+
+    @ViewBuilder
+    private var shareAction: some View {
+        if let vCardURL {
+            ShareLink(item: vCardURL) {
+                quickActionLabel(title: "分享", systemImage: "square.and.arrow.up", enabled: true)
+            }
+            .frame(maxWidth: .infinity)
+        } else {
+            quickActionLabel(title: "分享", systemImage: "square.and.arrow.up", enabled: false)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    // MARK: - 分组卡片
+
+    private func contactCard(for card: BusinessCard) -> some View {
+        VStack(spacing: 0) {
+            ForEach(card.phones) { entry in
+                infoRow(
+                    title: entry.label.displayName,
+                    value: entry.number,
+                    systemImage: icon(for: entry.label),
+                    url: entry.label == .fax ? nil : Self.telURL(entry.number)
+                )
+                Divider().padding(.leading, 38)
+            }
+
+            ForEach(card.emails, id: \.self) { email in
+                infoRow(
+                    title: "邮箱",
+                    value: email,
+                    systemImage: "envelope",
+                    url: Self.mailURL(email)
+                )
+                Divider().padding(.leading, 38)
+            }
+
+            if let website = card.website, !website.isEmpty {
+                infoRow(title: "网站", value: website, systemImage: "globe", url: Self.webURL(website))
+                Divider().padding(.leading, 38)
+            }
+
+            if let address = card.address, !address.isEmpty {
+                infoRow(title: "地址", value: address, systemImage: "mappin.and.ellipse", url: nil)
+            }
+        }
+        .brandCard(padding: 14)
+    }
+
+    private func exportCard(for card: BusinessCard) -> some View {
+        VStack(spacing: 12) {
+            Button {
+                saveToContacts(card)
+            } label: {
+                HStack {
+                    if isSavingContact {
+                        ProgressView()
+                            .tint(.white)
+                    } else {
+                        Image(systemName: "person.crop.circle.badge.plus")
+                    }
+                    Text(isSavingContact ? "正在写入通讯录…" : "存入通讯录")
+                        .fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity, minHeight: 30)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(BrandTheme.blue)
+            .controlSize(.large)
+            .disabled(isSavingContact)
+
+            if let vCardURL {
+                ShareLink(item: vCardURL) {
+                    Label("分享 vCard 文件（.vcf）", systemImage: "doc.badge.arrow.up")
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 26)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+            }
+
+            Text("「存入通讯录」会新增一条系统联系人；分享文件可发送给他人直接导入。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .brandCard(padding: 14)
+        .alert(
+            contactAlert?.title ?? "",
+            isPresented: Binding(
+                get: { contactAlert != nil },
+                set: { if !$0 { contactAlert = nil } }
+            ),
+            presenting: contactAlert
+        ) { alert in
+            if alert.offersSettings {
+                Button("前往设置") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        openURL(url)
                     }
                 }
-                if let processed {
-                    NavigationLink {
-                        zoomableImage(processed)
-                    } label: {
-                        Label("查看校正后名片", systemImage: "crop.rotate")
-                    }
+                Button("取消", role: .cancel) {}
+            } else {
+                Button("好", role: .cancel) {}
+            }
+        } message: { alert in
+            Text(alert.message)
+        }
+    }
+
+    private func tagsCard(for card: BusinessCard) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("标签", systemImage: "tag")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button {
+                    showTagAdd = true
+                } label: {
+                    Image(systemName: "plus.circle")
                 }
+                .accessibilityLabel("添加标签")
             }
-        )
-    }
 
-    /// 全屏查看图片（可缩放）。
-    private func zoomableImage(_ image: UIImage) -> some View {
-        ZoomableImageView(image: image)
-            .navigationTitle("名片")
-            .navigationBarTitleDisplayMode(.inline)
-            .ignoresSafeArea(edges: .bottom)
-    }
-
-    private func pendingBanner(for card: BusinessCard) -> some View {
-        Section {
-            Label {
-                Text("此名片尚未识别，联系人字段将在后续 OCR 与人工校正中补全。")
-                    .font(.subheadline)
-            } icon: {
-                Image(systemName: "hourglass")
-            }
-            .foregroundStyle(.orange)
-        }
-    }
-
-    private func basicSection(for card: BusinessCard) -> some View {
-        Section("基本信息") {
-            fieldRow(title: "姓名", value: card.name)
-            fieldRow(title: "公司", value: card.company)
-            fieldRow(title: "职位", value: card.jobTitle)
-        }
-    }
-
-    private func contactSection(for card: BusinessCard) -> some View {
-        Section("联系方式") {
-            fieldRow(title: "手机", value: card.mobile, url: Self.telURL(card.mobile))
-            fieldRow(title: "办公电话", value: card.phone, url: Self.telURL(card.phone))
-            fieldRow(title: "邮箱", value: card.email, url: Self.mailURL(card.email))
-            fieldRow(title: "网站", value: card.website, url: Self.webURL(card.website))
-            fieldRow(title: "地址", value: card.address)
-        }
-    }
-
-    private func tagsSection(for card: BusinessCard) -> some View {
-        Section("标签") {
             if card.tags.isEmpty {
                 Text("未添加标签")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .font(.subheadline)
             } else {
-                ForEach(card.tags, id: \.self) { tag in
-                    HStack {
-                        Text(tag)
-                        Spacer()
-                        Button {
-                            store.removeTag(tag, from: card)
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(card.tags, id: \.self) { tag in
+                            Text(tag)
+                                .font(.system(size: 12))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(BrandTheme.blue.opacity(0.1))
+                                .foregroundStyle(BrandTheme.blue)
+                                .clipShape(Capsule())
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        removeTag(tag, from: card)
+                                    } label: {
+                                        Label("删除标签", systemImage: "trash")
+                                    }
+                                }
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
-            Button {
-                showTagAdd = true
-            } label: {
-                Label("添加标签", systemImage: "plus")
-            }
         }
+        .brandCard(padding: 14)
     }
 
-    private func notesSection(for card: BusinessCard) -> some View {
-        Section("备注") {
-            if let notes = card.notes, !notes.isEmpty {
-                Text(notes)
-            } else {
-                Text("无备注")
-                    .foregroundStyle(.secondary)
-                    .font(.subheadline)
-            }
+    private func notesCard(_ notes: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("备注", systemImage: "note.text")
+                .font(.subheadline.weight(.semibold))
+            Text(notes)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
         }
-    }
-
-    private func exportSection(for card: BusinessCard) -> some View {
-        Section {
-            ShareLink(item: ContactExporter.vCard(from: card)) {
-                Label("导出为联系人 (vCard)", systemImage: "square.and.arrow.up")
-            }
-        }
+        .brandCard(padding: 14)
     }
 
     private func metaSection(for card: BusinessCard) -> some View {
-        Section("元信息") {
-            HStack {
-                Text("创建时间")
-                Spacer()
-                Text(card.createdAt.formatted(date: .abbreviated, time: .shortened))
-                    .foregroundStyle(.secondary)
+        Text("创建于 \(card.createdAt.formatted(date: .abbreviated, time: .shortened))")
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.top, 4)
+    }
+
+    private var deleteButton: some View {
+        Button(role: .destructive) {
+            showDeleteConfirmation = true
+        } label: {
+            Text("删除名片")
+                .font(.subheadline.weight(.medium))
+                .frame(maxWidth: .infinity, minHeight: 28)
+        }
+        .buttonStyle(.bordered)
+        .tint(.red)
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private func infoRow(title: String, value: String, systemImage: String, url: URL?) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.system(size: 14))
+                .foregroundStyle(BrandTheme.blue)
+                .frame(width: 26)
+
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .frame(width: 52, alignment: .leading)
+
+            if let url {
+                Link(destination: url) {
+                    Text(value)
+                        .font(.subheadline)
+                        .multilineTextAlignment(.leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(value)
+                    .font(.subheadline)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+        .padding(.vertical, 11)
+    }
+
+    private func icon(for label: PhoneLabel) -> String {
+        switch label {
+        case .mobile: return "iphone"
+        case .work: return "phone"
+        case .fax: return "printer"
+        case .other: return "phone.circle"
         }
     }
 
-    // MARK: - 通用字段行
+    // MARK: - 操作
 
-    /// 统一处理空字段与可点击跳转：有值时显示，`url` 非空则用 Link 包裹（拨号/邮件/网站）。
-    @ViewBuilder
-    private func fieldRow(title: String, value: String?, url: URL? = nil) -> some View {
-        let display = (value?.isEmpty == false ? value! : nil)
-        HStack(alignment: .top) {
-            Text(title)
-                .foregroundStyle(.secondary)
-                .frame(width: 72, alignment: .leading)
-            Group {
-                if let display {
-                    if let url {
-                        Link(destination: url) { Text(display) }
-                    } else {
-                        Text(display)
-                            .textSelection(.enabled)
-                    }
-                } else {
-                    Text("未填写")
-                        .foregroundStyle(.tertiary)
-                }
+    private func addTag(_ tag: String) {
+        guard let current = currentCard else { return }
+        do {
+            try store.addTag(tag, to: current)
+        } catch {
+            operationError = error.localizedDescription
+        }
+    }
+
+    private func removeTag(_ tag: String, from card: BusinessCard) {
+        do {
+            try store.removeTag(tag, from: card)
+        } catch {
+            operationError = error.localizedDescription
+        }
+    }
+
+    private func deleteCurrentCard() {
+        guard let current = currentCard else { return }
+        do {
+            try store.delete(current)
+            dismiss()
+        } catch {
+            operationError = error.localizedDescription
+        }
+    }
+
+    private func saveToContacts(_ card: BusinessCard) {
+        isSavingContact = true
+        Task {
+            let result = await ContactWriter.save(card)
+            isSavingContact = false
+            switch result {
+            case .saved:
+                contactAlert = ContactAlert(
+                    title: "已保存到通讯录",
+                    message: "可在系统「通讯录」中查看这条联系人。",
+                    offersSettings: false
+                )
+            case .denied:
+                contactAlert = ContactAlert(
+                    title: "无法访问通讯录",
+                    message: "请在系统设置中允许 CamCard 访问通讯录后重试。",
+                    offersSettings: true
+                )
+            case .failed(let message):
+                contactAlert = ContactAlert(
+                    title: "保存失败",
+                    message: message,
+                    offersSettings: false
+                )
             }
-            Spacer(minLength: 0)
         }
     }
 
@@ -252,6 +537,12 @@ struct CardDetailView: View {
         guard let number, !number.isEmpty else { return nil }
         let digits = number.filter { $0.isNumber || $0 == "+" }
         return digits.isEmpty ? nil : URL(string: "tel:\(digits)")
+    }
+
+    private static func smsURL(_ number: String?) -> URL? {
+        guard let number, !number.isEmpty else { return nil }
+        let digits = number.filter { $0.isNumber || $0 == "+" }
+        return digits.isEmpty ? nil : URL(string: "sms:\(digits)")
     }
 
     private static func mailURL(_ email: String?) -> URL? {

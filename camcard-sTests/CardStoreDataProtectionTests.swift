@@ -88,9 +88,11 @@ final class CardStoreDataProtectionTests: XCTestCase {
         XCTAssertEqual(store.dataFileStatus, .backupFailed)
         XCTAssertTrue(store.dataFileStatus.isWriteProtected)
 
-        store.add(BusinessCard(name: "新增"))
+        XCTAssertThrowsError(try store.add(BusinessCard(name: "新增"))) { error in
+            XCTAssertTrue(error is CardStore.CardStoreError)
+        }
         XCTAssertEqual(try readText(url), corrupt, "备份失败时写操作也不得触碰原文件")
-        XCTAssertEqual(store.cards.count, 1, "内存操作仍应正常")
+        XCTAssertTrue(store.cards.isEmpty, "写保护状态下写入必须失败并回滚内存，不能假成功")
     }
 
     /// 4. 备份失败后，不允许开始新名片库。
@@ -137,7 +139,7 @@ final class CardStoreDataProtectionTests: XCTestCase {
         XCTAssertEqual(store.dataFileStatus, .freshLibrary)
         XCTAssertTrue(store.cards.isEmpty)
 
-        store.add(BusinessCard(name: "新名片"))
+        try store.add(BusinessCard(name: "新名片"))
 
         let reloaded = CardStore(storageURL: url)
         XCTAssertEqual(reloaded.cards.count, 1)
@@ -156,7 +158,7 @@ final class CardStoreDataProtectionTests: XCTestCase {
         store.startFreshLibraryAfterBackup()
         XCTAssertEqual(store.dataFileStatus, .freshLibrary)
 
-        store.delete(BusinessCard(name: "不存在的名片"))
+        try store.delete(BusinessCard(name: "不存在的名片"))
         XCTAssertEqual(try readText(url), corrupt, "开始新库后若无有效变化，不得覆盖原文件")
     }
 
@@ -168,7 +170,7 @@ final class CardStoreDataProtectionTests: XCTestCase {
 
         let store = CardStore(storageURL: url)
         store.startFreshLibraryAfterBackup()
-        store.add(BusinessCard(name: "新名片A", company: "公司A"))
+        try store.add(BusinessCard(name: "新名片A", company: "公司A"))
 
         let reloaded = CardStore(storageURL: url)
         XCTAssertEqual(reloaded.cards.count, 1)
@@ -185,10 +187,10 @@ final class CardStoreDataProtectionTests: XCTestCase {
         let url = cardsFileURL(in: directory)
 
         let store = CardStore(storageURL: url)
-        let a = store.add(BusinessCard(name: "A"))
+        let a = try store.add(BusinessCard(name: "A"))
         let before = try readText(url)
 
-        store.delete(BusinessCard(name: "不存在的名片"))
+        try store.delete(BusinessCard(name: "不存在的名片"))
         XCTAssertEqual(try readText(url), before, "无实际删除不得触发写入")
 
         let reloaded = CardStore(storageURL: url)
@@ -201,10 +203,10 @@ final class CardStoreDataProtectionTests: XCTestCase {
         let url = cardsFileURL(in: directory)
 
         let store = CardStore(storageURL: url)
-        store.add(BusinessCard(name: "A", tags: ["客户"]))
+        try store.add(BusinessCard(name: "A", tags: ["客户"]))
         let before = try readText(url)
 
-        store.removeTagGlobally("不存在的标签")
+        try store.removeTagGlobally("不存在的标签")
         XCTAssertEqual(try readText(url), before, "无实际标签变化不得触发写入")
 
         let reloaded = CardStore(storageURL: url)
@@ -217,8 +219,8 @@ final class CardStoreDataProtectionTests: XCTestCase {
         let url = cardsFileURL(in: directory)
 
         let store = CardStore(storageURL: url)
-        let a = store.add(BusinessCard(name: "唯一名片"))
-        store.delete(a)
+        let a = try store.add(BusinessCard(name: "唯一名片"))
+        try store.delete(a)
 
         let reloaded = CardStore(storageURL: url)
         XCTAssertTrue(reloaded.cards.isEmpty, "删除最后一张名片应保存空数组")
@@ -236,7 +238,7 @@ final class CardStoreDataProtectionTests: XCTestCase {
         XCTAssertEqual(try backupFiles(in: directory).count, 1)
 
         store.startFreshLibraryAfterBackup()
-        store.add(BusinessCard(name: "新名片"))
+        try store.add(BusinessCard(name: "新名片"))
 
         let surviving = try backupFiles(in: directory)
         XCTAssertEqual(surviving.count, 1, "新数据写入后旧备份仍应保留")
@@ -251,9 +253,9 @@ final class CardStoreDataProtectionTests: XCTestCase {
         let url = cardsFileURL(in: directory)
 
         let store = CardStore(storageURL: url)
-        var card = store.add(BusinessCard(name: "A", tags: ["客户"]))
+        var card = try store.add(BusinessCard(name: "A", tags: ["客户"]))
         card.name = "B"
-        store.update(card)
+        try store.update(card)
 
         let reloaded = CardStore(storageURL: url)
         XCTAssertEqual(reloaded.cards.count, 1)
@@ -261,7 +263,7 @@ final class CardStoreDataProtectionTests: XCTestCase {
         XCTAssertEqual(reloaded.cards.first?.tags, ["客户"])
         XCTAssertEqual(reloaded.dataFileStatus, .ready)
 
-        reloaded.delete(card)
+        try reloaded.delete(card)
         let afterDelete = CardStore(storageURL: url)
         XCTAssertTrue(afterDelete.cards.isEmpty)
         XCTAssertEqual(afterDelete.dataFileStatus, .ready)

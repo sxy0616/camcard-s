@@ -18,21 +18,22 @@
 | 拍摄 / 导入 | 相机、相册导入；相机与相册权限的允许 / 拒绝 / 受限分支 |
 | 区域检测与校正 | Vision 自动检测名片四边形边界、叠画可视化、四点手动微调、透视校正、EXIF 方向校正 |
 | OCR | Vision 端上文字识别（中英），保留原始文本 |
-| 字段结构化 | 规则解析为姓名 / 公司 / 职位 / 手机 / 办公电话 / Email / 网站 / 地址 |
-| 人工校正 | Human-in-the-Loop 字段确认与修改，空字段不补全 |
-| 详情与编辑 | 字段展示、原始/校正图缩放查看、拨号 / 邮件 / 网站跳转、编辑、删除 |
-| 搜索 / 标签 / 备注 | 按姓名/公司/职位/电话/Email 搜索；标签筛选、全局删除；备注编辑 |
-| 本地持久化 | JSON + 本地图片；数据读取失败写保护 + 备份恢复 |
-| 联系人导出 | vCard 3.0（ShareLink 分享） |
+| 字段结构化 | 规则解析为姓名 / 公司 / 职位 / 多个电话（手机/办公/传真/其他）/ 多个邮箱 / 网站 / 地址 |
+| 人工校正 | Human-in-the-Loop 字段确认与修改，多值增删、空字段不补全、空名片标记“待补录” |
+| 详情与编辑 | 字段展示、原始/校正图缩放查看、拨号 / 短信 / 邮件 / 分享、编辑、删除 |
+| 搜索 / 标签 / 备注 | 按姓名/公司/职位/全部电话/全部邮箱/标签搜索；标签筛选、全局删除；备注编辑 |
+| 本地持久化 | JSON + 本地图片；写盘失败抛错并回滚内存，数据读取失败写保护 + 备份恢复 |
+| 联系人导出 | 写入系统通讯录（Contacts 框架，含权限允许/受限/拒绝分支）+ vCard 3.0 `.vcf` 文件分享 |
 
 ## 技术栈
 
-- Swift / SwiftUI，iOS 27.0 部署目标，Xcode 27.0
+- Swift / SwiftUI，iOS 26.0 部署目标，Xcode 26.1（iOS 26.1 SDK）
 - Apple **Vision**（`VNRecognizeTextRequest` OCR、`VNDetectRectanglesRequest` 边界检测）
 - **Core Image**（`CIPerspectiveCorrection` 四点透视校正）
 - PhotosUI / Photos / AVFoundation（相册、相机、权限）
+- Contacts（写入系统通讯录）
 - `@Observable`（Observation 框架）MVVM 状态管理
-- JSON 持久化（Codable）+ XCTest 单元测试
+- JSON 持久化（Codable，旧版单值数据自动迁移为多值数组）+ XCTest 单元测试
 
 ## 目录结构
 
@@ -40,19 +41,24 @@
 camcard-s/
 ├── MyApp.swift / ContentView.swift      # 入口与根导航
 ├── Models/
-│   ├── BusinessCard.swift               # 名片数据模型（含 Codable 向后兼容）
+│   ├── BusinessCard.swift               # 名片数据模型（多值电话/邮箱 + 旧数据兼容）
+│   ├── PhoneEntry.swift                 # 电话条目与类型（手机/办公/传真/其他）
 │   ├── ScanFlowModel.swift              # 扫描流程状态机
 │   └── ImageAcquisitionError.swift
+├── Design/
+│   └── BrandTheme.swift                 # 品牌色、圆角卡片样式
 ├── Views/
-│   ├── CardListView.swift               # 名片夹首页
+│   ├── CardListView.swift               # 名片夹首页（搜索/标签/入口菜单）
+│   ├── Components/ContactFieldEditor.swift  # 多值电话/邮箱编辑组件
 │   ├── ScanEntryView.swift              # 扫描入口
+│   ├── ScanFlowView.swift               # 扫描全流程路由
 │   ├── CameraCaptureView.swift          # 相机 + 权限
 │   ├── PhotoPickerView.swift            # 相册 + 权限
 │   ├── CardImagePreviewView.swift       # 预览确认
 │   ├── CardDetectionView.swift          # 边界检测 + 四点拖拽
 │   ├── OCRRecognizeView.swift           # OCR 识别
 │   ├── CardCorrectionView.swift         # 人工校正
-│   ├── CardDetailView.swift             # 详情
+│   ├── CardDetailView.swift             # 详情（多值展示 / 存入通讯录 / 分享）
 │   ├── CardEditView.swift               # 编辑
 │   ├── ZoomableImageView.swift          # 缩放查看
 │   └── CardRowView.swift                # 列表行
@@ -60,9 +66,10 @@ camcard-s/
 │   ├── OCRService.swift                 # Vision OCR
 │   ├── CardDetectionService.swift       # 边界检测 + 透视校正
 │   ├── ImageNormalizer.swift            # EXIF 方向校正
-│   ├── BusinessCardFieldParser.swift    # 规则字段解析
+│   ├── BusinessCardFieldParser.swift    # 规则字段解析（多值 / 标签剥离 / 域名纠错）
 │   ├── FieldExtractionEvaluator.swift   # 字段级准确率评测
-│   └── ContactExporter.swift            # vCard 导出
+│   ├── ContactExporter.swift            # vCard 导出（多值 + .vcf 文件）
+│   └── ContactWriter.swift              # 写入系统通讯录
 ├── Data/
 │   ├── CardStore.swift                  # 数据层（增删改查/标签/持久化/写保护）
 │   └── CardImageStore.swift             # 图片存取
@@ -76,17 +83,17 @@ docs/                                    # SDD 交付文档
 ```bash
 # 构建应用
 xcodebuild -project camcard-s.xcodeproj -scheme camcard-s \
-  -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.0' \
+  -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.1' \
   build OTHER_SWIFT_FLAGS="-disable-sandbox"
 
 # 编译测试目标（不执行）
 xcodebuild -project camcard-s.xcodeproj -scheme camcard-s \
-  -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.0' \
+  -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.1' \
   build-for-testing OTHER_SWIFT_FLAGS="-disable-sandbox"
 
 # 执行测试
 xcodebuild -project camcard-s.xcodeproj -scheme camcard-s \
-  -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.0' \
+  -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.1' \
   test OTHER_SWIFT_FLAGS="-disable-sandbox"
 ```
 
@@ -98,17 +105,16 @@ xcodebuild -project camcard-s.xcodeproj -scheme camcard-s \
 ## 测试
 
 `camcard-sTests` 覆盖：
-- 数据模型编解码与旧数据兼容（`BusinessCardCodableTests`）
-- 数据层增删改查、搜索、标签、持久化、数据恢复写保护
+- 数据模型编解码与旧数据兼容（`BusinessCardCodableTests`，含旧单值 `mobile/email` 迁移为数组）
+- 多值电话/邮箱解析、标签剥离、姓名噪声、邮箱域名纠错（`BusinessCardFieldParserTests`）
+- 数据层增删改查、搜索、标签、持久化、写盘失败回滚、数据恢复写保护
   （`CardStoreTests` / `CardStoreTagsTests` / `CardStorePersistenceTests` / `CardStoreDataProtectionTests`）
 - 扫描状态机、方向归一化（`ScanFlowModelTests`）
 - 边界检测坐标换算与校验（`CardDetectionServiceTests`，对应 T06）
 - OCR 阅读顺序、字段解析、字段级评测（`OCRServiceTests` / `BusinessCardFieldParserTests` / `FieldExtractionEvaluatorTests`）
-- vCard 导出与转义（`ContactExporterTests` / `ContactExporterEscapingTests`）
+- vCard 多值导出与转义（`ContactExporterTests` / `ContactExporterEscapingTests`）
 
-> **未验证项**：受当前机器 CoreSimulator instruments 服务（`DTServiceHubClient`）异常影响，
-> 命令行实际执行测试可能与模拟器连接失败；`build-for-testing` 编译通过。详见
-> [错误分析报告](docs/error-analysis.md)。
+**最近一次全量测试：125 项全部通过（0 failures）**，运行环境 iPhone 17 / iOS 26.1 模拟器。
 
 ## 文档索引（SDD 交付物）
 
@@ -121,8 +127,27 @@ xcodebuild -project camcard-s.xcodeproj -scheme camcard-s \
 | 功能三实现与验收 | [docs/功能三-实现与验收.md](docs/功能三-实现与验收.md) | 边界检测/透视校正实现说明 + 回 Mac 验收清单 |
 | README | 本文件 | 项目总览、结构、构建、测试 |
 
+## 界面走查截图（iPhone 17 / iOS 26.1 模拟器）
+
+使用同伴审核提供的 `gt_001.jpg` 实测“相册导入 → 检测 → OCR → 校正 → 保存 → 详情 → 通讯录 / .vcf”全流程：
+
+| 步骤 | 截图 |
+|------|------|
+| 空状态首页 | ![空状态](docs/evidence/01-home-empty.png) |
+| 图片预览 | ![预览](docs/evidence/02-scan-preview.png) |
+| 边界检测 / 校正 | ![检测](docs/evidence/03-card-detection.png) |
+| OCR 结果 | ![OCR](docs/evidence/04-ocr-result.png) |
+| 字段校正（多值电话） | ![校正](docs/evidence/05-field-correction.png) |
+| 名片详情 | ![详情](docs/evidence/06-card-detail.png) |
+| 通讯录权限说明 | ![权限](docs/evidence/07-contacts-permission.png) |
+| 已存入通讯录 | ![已保存](docs/evidence/08-contacts-saved.png) |
+| .vcf 分享 | ![分享](docs/evidence/09-vcf-share.png) |
+| 首页列表 | ![列表](docs/evidence/10-home-list.png) |
+
 ## 已知限制
 
 - 模拟器无相机，拍摄与权限拒绝/受限分支需真机验证。
 - Vision 检测/OCR 结果依赖真实图片，单元测试覆盖确定性逻辑，不逐字符断言概率性输出。
 - UI 导航、手势等交互行为以人工验收 / Xcode UI 测试为准。
+- 受 Xcode 26.1 测试运行时的隔离析构缺陷影响，`CardStore` 等被隐式主 actor 隔离的类显式声明了
+  `nonisolated deinit`（空实现）以规避测试进程崩溃，不影响业务逻辑。

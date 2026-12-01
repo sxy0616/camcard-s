@@ -46,7 +46,7 @@ final class CardImageStoreTests: XCTestCase {
     func testSavedCardAppearsInStore() throws {
         let store = CardStore()
         let path = try XCTUnwrap(CardImageStore.save(makeImage()))
-        let card = store.add(BusinessCard(originalImagePath: path))
+        let card = try store.add(BusinessCard(originalImagePath: path))
 
         XCTAssertEqual(store.cards.count, 1)
         XCTAssertEqual(store.cards.first?.originalImagePath, path)

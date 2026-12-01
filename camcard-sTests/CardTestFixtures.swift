@@ -312,7 +312,7 @@ enum CardTestFixtures {
             groundTruth: ContactFields(name: "Linda Green", email: "linda.green@mail.co.uk")
         ),
 
-        // PHONE-01 无标签纯数字（依次手机/办公电话）
+        // PHONE-01 无标签纯数字：不得按出现顺序猜手机/办公电话（审核 张-R3-03），统一记为“其他”
         CardTestFixture(
             id: "PHONE-01",
             rawText: """
@@ -321,7 +321,11 @@ enum CardTestFixtures {
             021-88886666
             """,
             groundTruth: ContactFields(
-                name: "Mark Wilson", mobile: "13800008888", phone: "021-88886666"
+                name: "Mark Wilson",
+                phones: [
+                    PhoneEntry(label: .other, number: "13800008888"),
+                    PhoneEntry(label: .other, number: "021-88886666")
+                ]
             )
         ),
 

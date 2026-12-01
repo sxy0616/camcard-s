@@ -77,8 +77,8 @@
 - **根因**：
   1. 命令行在代理沙箱内运行，`com.apple.instruments.deviceservice.lockdown` 的 mach 服务握手被拦截；
   2. 自动生成的 scheme 默认开启并行测试，Xcode 克隆出 `Clone 1 of iPhone 17`，克隆设备的 bless 更易失败。
-- **修复**：新增共享 scheme 并关闭并行测试（`parallelizable="NO"`）；改在 Xcode GUI 直接执行测试。
-- **结果**：**Xcode GUI 中 `Executed 117 tests, with 0 failures`，全部通过**；CLI 仍受沙箱限制无法执行。
+- **修复**：新增共享 scheme 并关闭并行测试（`parallelizable="NO"`）；在用户会话的真实 Terminal 中执行（代理沙箱进程无法握手）。
+- **结果**：`Executed 125 tests, with 0 failures`，全部通过。
 - **结论**：非代码/工程缺陷，属执行环境的沙箱与并行克隆问题。
 
 ### E-06 Swift 类型检查超时
@@ -181,9 +181,34 @@
 
 ---
 
-## 5. 结论与验证状态
+## 5. 同伴审核问题整改（2026-12）
+
+依据 `CamCard同伴审核_2453207_宋新悦.docx`、`CamCard同伴审核3.docx`、`CamCard-review.pdf` 共 15 项意见整改：
+
+| 审核意见 | 修复 |
+|----------|------|
+| 只保留一个电话号码 / 多号码丢失 | `phones: [PhoneEntry]` 多值模型；解析器收取全部号码与邮箱，编辑页可增删 |
+| 传真号被丢弃 | `PhoneLabel.fax` 保留，导出映射 `TEL;TYPE=FAX` / `CNLabelPhoneNumberWorkFax` |
+| 无标签号码被按顺序猜成手机/办公电话 | 无标签号码统一记为 `.other`，不再猜测 |
+| 字段值混入 `Company:` / `Title:` / `Addr:` 等标签 | 统一标签剥离（中英文），`Dept:` / `ZIP:` 行不混入地址 |
+| 姓名尾部 OCR 噪声（如“王小明 BB”） | 行首 2–5 个汉字且尾部无汉字即接受 |
+| 邮箱域名疑似 OCR 错字 | 同图官网一致性纠错（仅长度差 1 的插入/删除） |
+| 写盘失败仍提示成功 | `CardStore` 写操作统一 `throws`，失败回滚内存 |
+| 图片保存失败仍生成名片 | 先写图片，失败即中止并提示 |
+| 空字段名片被标记“已识别” | 无任何字段时 `recognitionStatus = .pending`，列表显示“待补录” |
+| 保存后停留在校正页 / 回不到详情 | 保存成功后关闭全屏并直接推入详情页 |
+| 只有“拍摄”入口 | 首页底部“相册 / 相机 FAB / 新建”+ 右上角 `+` 菜单 |
+| 导出为纯文本 | 写入系统通讯录（Contacts，含权限分支）+ 多值 vCard `.vcf` 分享 |
+| 检测失败静默使用原图 | 弹出“重试 / 使用原图 / 取消”确认 |
+| 首页视觉与名片全能王差距大 | 品牌蓝 `#2F6BFF`、浅灰底、白色圆角卡片、缩略图列表、底部相机 FAB |
+| 旧数据兼容 | Codable 迁移旧单值 `mobile/phone/email` → `phones/emails` 数组 |
+
+新增回归测试：多值电话/邮箱、标签剥离、姓名噪声、域名纠错、无标签号码不猜测、旧数据迁移、多值往返。
+
+## 6. 结论与验证状态
 
 - **已修复并验证（编译 / 单元测试编译）**：E-04、E-06、E-07、E-08、E-10～E-14、E-16、E-17。
 - **设计上处理（概率性）**：E-01、E-02、E-03（保守留空 + 人工校正 + 不虚构）。
-- **已修复并验证（Xcode GUI 实跑）**：E-05——⌘U 执行 `117 tests, 0 failures`；CLI 仍受沙箱限制无法执行。
+- **已修复并验证（模拟器实跑）**：E-05——`125 tests, 0 failures`；另需在真实 Terminal 中执行（沙箱内进程无法连接 `DTServiceHub`）。
 - **环境限制（非代码缺陷，不影响评分）**：E-18 Canvas 预览超时；App 构建、运行与单测均正常。
+- **新增环境缺陷**：Xcode 26.1 测试运行时对隐式主 actor 隔离类的隔离析构存在缺陷（`malloc: pointer being freed was not allocated`），通过 `nonisolated deinit` 规避。

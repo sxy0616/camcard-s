@@ -29,14 +29,24 @@ enum ContactExporter {
         if let jobTitle = nonEmpty(card.jobTitle) {
             lines.append("TITLE:\(escapedText(jobTitle))")
         }
-        if let mobile = nonEmpty(card.mobile) {
-            lines.append("TEL;TYPE=CELL:\(escapedText(mobile))")
+        for phone in card.phones {
+            let number = phone.number.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !number.isEmpty else { continue }
+            switch phone.label {
+            case .mobile:
+                lines.append("TEL;TYPE=CELL:\(escapedText(number))")
+            case .work:
+                lines.append("TEL;TYPE=WORK:\(escapedText(number))")
+            case .fax:
+                lines.append("TEL;TYPE=FAX:\(escapedText(number))")
+            case .other:
+                lines.append("TEL:\(escapedText(number))")
+            }
         }
-        if let phone = nonEmpty(card.phone) {
-            lines.append("TEL;TYPE=WORK:\(escapedText(phone))")
-        }
-        if let email = nonEmpty(card.email) {
-            lines.append("EMAIL:\(escapedText(email))")
+        for email in card.emails {
+            let value = email.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty else { continue }
+            lines.append("EMAIL:\(escapedText(value))")
         }
         if let website = nonEmpty(card.website) {
             lines.append("URL:\(escapedText(website))")
@@ -48,6 +58,46 @@ enum ContactExporter {
 
         lines.append("END:VCARD")
         return lines.joined(separator: "\r\n")
+    }
+
+    /// 导出时的临时文件写入失败。
+    enum ExportError: LocalizedError {
+        case writeFailed(underlying: Error)
+
+        var errorDescription: String? {
+            "无法生成 vCard 文件，请检查设备存储空间后重试。"
+        }
+    }
+
+    /// 把名片写成真正的 `.vcf` 文件并返回可分享的 URL。
+    ///
+    /// `ShareLink(item: URL)` 分享的是文件本身，而不是一段文本；接收方可以直接导入通讯录。
+    static func temporaryFileURL(for card: BusinessCard) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CamCardExports", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appendingPathComponent("\(safeFileName(for: card)).vcf")
+            guard let data = vCard(from: card).data(using: .utf8) else {
+                throw ExportError.writeFailed(underlying: CocoaError(.fileWriteInapplicableStringEncoding))
+            }
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch let error as ExportError {
+            throw error
+        } catch {
+            throw ExportError.writeFailed(underlying: error)
+        }
+    }
+
+    /// 文件名只保留字母、数字、汉字与少量安全符号，避免路径分隔符。
+    private static func safeFileName(for card: BusinessCard) -> String {
+        let raw = nonEmpty(card.name) ?? "contact"
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_ ")).union(.init(charactersIn: "·"))
+        let filtered = raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }
+        let name = String(filtered).trimmingCharacters(in: .whitespaces)
+        let limited = String(name.prefix(40))
+        return limited.isEmpty ? "contact" : limited
     }
 
     /// 去掉首尾空白后，空串返回 `nil`。

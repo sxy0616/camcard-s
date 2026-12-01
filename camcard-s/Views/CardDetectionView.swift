@@ -9,7 +9,7 @@ import UIKit
 struct CardDetectionView: View {
     let model: ScanFlowModel
     let detectionService: CardDetectionService
-    /// 校正完成，携带摆正后的图片（可能等于原图，仅当未检测到边界时回退）。
+    /// 校正完成，携带摆正后的图片。未检测到边界时按整图确认；校正失败时不会静默回退。
     var onConfirm: (UIImage) -> Void
     /// 重新拍摄。
     var onRetake: () -> Void
@@ -26,15 +26,34 @@ struct CardDetectionView: View {
 
     @State private var phase: Phase = .detecting
     @State private var boundary: CardBoundary = .fullImage
+    /// 透视校正返回空图时的提示。
+    @State private var showCorrectionFailure = false
+
+    private let backdrop = Color(red: 15 / 255, green: 17 / 255, blue: 22 / 255)
 
     var body: some View {
         VStack(spacing: 0) {
             imageAndOverlay
             controlBar
         }
-        .navigationTitle("名片边界")
+        .background(backdrop)
+        .navigationTitle("边界校正")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(backdrop, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
         .task { await detect() }
+        .alert("校正失败", isPresented: $showCorrectionFailure) {
+            Button("重新检测") {
+                Task { await detect() }
+            }
+            Button("仍然使用原图") {
+                if let image = model.image { onConfirm(image) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("系统未能完成透视校正。你可以重新检测边界，或保留原图继续识别。")
+        }
     }
 
     // MARK: - 图片与边界叠画
@@ -99,7 +118,7 @@ struct CardDetectionView: View {
                 }
                 path.closeSubpath()
             }
-            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5))
+            .stroke(BrandTheme.blue, style: StrokeStyle(lineWidth: 2.5))
 
             ForEach(Array(points.enumerated()), id: \.offset) { index, point in
                 cornerHandle(at: point) { newLocation in
@@ -114,7 +133,7 @@ struct CardDetectionView: View {
         onDrag: @escaping (CGPoint) -> Void
     ) -> some View {
         Circle()
-            .fill(Color.accentColor)
+            .fill(BrandTheme.blue)
             .frame(width: 24, height: 24)
             .overlay(Circle().stroke(Color.white, lineWidth: 2))
             .position(point)
@@ -127,41 +146,64 @@ struct CardDetectionView: View {
     // MARK: - 控制栏
 
     private var controlBar: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             statusText
 
-            HStack(spacing: 12) {
-                Button("重新检测") {
+            Button {
+                applyAndConfirm()
+            } label: {
+                Label("完成校正", systemImage: "checkmark")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(BrandTheme.blue)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .disabled(model.image == nil || phase == .detecting)
+            .opacity(model.image == nil || phase == .detecting ? 0.5 : 1)
+
+            HStack(spacing: 10) {
+                Button {
                     Task { await detect() }
+                } label: {
+                    Text("重新检测")
+                        .font(.subheadline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background(Color.white.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                .buttonStyle(.bordered)
                 .disabled(phase == .detecting)
 
-                Button {
-                    applyAndConfirm()
-                } label: {
-                    Label("确认校正", systemImage: "checkmark")
-                        .frame(maxWidth: .infinity, minHeight: 28)
+                Button(action: onRetake) {
+                    Text("重新拍摄")
+                        .font(.subheadline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background(Color.white.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.image == nil || phase == .detecting)
-            }
 
-            HStack(spacing: 12) {
-                Button("重新拍摄", action: onRetake)
-                    .buttonStyle(.bordered)
-                Button("重新选择", action: onReselect)
-                    .buttonStyle(.bordered)
+                Button(action: onReselect) {
+                    Text("重新选择")
+                        .font(.subheadline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background(Color.white.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
             }
         }
-        .padding()
-        .background(.bar)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .background(backdrop)
     }
 
     private var statusText: some View {
         Text(statusMessage)
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.white.opacity(0.65))
             .multilineTextAlignment(.center)
     }
 
@@ -198,16 +240,18 @@ struct CardDetectionView: View {
         }
     }
 
-    /// 确认并做透视校正；未检测到边界时回退为原图。
+    /// 确认并做透视校正；未检测到边界时按整图继续，校正返回空图时提示用户而不是静默回退。
     private func applyAndConfirm() {
         guard let image = model.image else { return }
-        let corrected: UIImage
         if phase == .detected, boundary != .fullImage {
-            corrected = detectionService.correctedImage(from: image, boundary: boundary) ?? image
+            guard let corrected = detectionService.correctedImage(from: image, boundary: boundary) else {
+                showCorrectionFailure = true
+                return
+            }
+            onConfirm(corrected)
         } else {
-            corrected = image
+            onConfirm(image)
         }
-        onConfirm(corrected)
     }
 
     /// 更新某个角点的归一化坐标。

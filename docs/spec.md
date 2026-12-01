@@ -61,14 +61,18 @@
 | `originalImagePath` | String? | 原始图片本地路径 |
 | `processedImagePath` | String? | 校正后图片本地路径 |
 | `name` / `company` / `jobTitle` | String? | 基本信息 |
-| `mobile` / `phone` / `email` / `website` / `address` | String? | 联系方式 |
+| `phones` | `[PhoneEntry]` | 联系方式事实源；`PhoneEntry` = `id` + `label`（mobile/work/fax/other）+ `number` |
+| `emails` | `[String]` | 联系方式事实源，支持多个邮箱 |
+| `mobile` / `phone` / `fax` / `email` | String?（计算属性） | 旧接口兼容视图：读取对应类型首条；写入时替换/插入/删除首条 |
+| `website` / `address` | String? | 联系方式 |
 | `ocrRawText` | String? | OCR 原始输出，供错误分析 |
-| `recognitionStatus` | pending / recognized | 待识别 / 已识别 |
+| `recognitionStatus` | pending / recognized | 待识别（待补录） / 已识别 |
 | `tags` | [String] | 标签 |
 | `notes` | String? | 备注 |
 | `createdAt` | Date | 创建时间 |
 
 所有可选字段为空即 `nil`，**禁止 AI 补全原图不存在的信息**。
+旧版 JSON 只含单值 `mobile/phone/email` 时，解码自动迁移为首个 `phones/emails` 元素；编码同时写出数组与旧键，保证旧构建可读。
 
 ## 5. 功能需求实现映射
 
@@ -78,12 +82,12 @@
 | 7.2 拍摄与导入 | `ScanFlowView` + `CameraCaptureView` + `PhotoPickerView`；权限拒绝分支 |
 | 7.3 区域检测与校正 | `CardDetectionService`（Vision 矩形检测 + CIPerspectiveCorrection）+ `CardDetectionView`（叠画/四点拖拽）+ `ImageNormalizer`（方向校正） |
 | 7.4 OCR | `OCRService`（Vision，中英） |
-| 7.5 字段结构化 | `BusinessCardFieldParser`（规则解析，无大模型） |
-| 九、人工校正 | `CardCorrectionView` |
-| 十、保存与详情 | `CardDetailView`（含原始/校正图查看、tel/mailto/https 跳转、vCard 导出） |
-| 十一、搜索/标签/备注 | `CardStore.search`、`CardStore.addTag/removeTag/removeTagGlobally`、`CardEditView` 备注 |
-| 十二、本地持久化 | `CardStore`（JSON）+ `CardImageStore`（图片） |
-| 十三、联系人导出 | `ContactExporter`（vCard 3.0） |
+| 7.5 字段结构化 | `BusinessCardFieldParser`（规则解析，无大模型；多电话/多邮箱、标签剥离、同名图域名纠错） |
+| 九、人工校正 | `CardCorrectionView` + `ContactFieldEditor`（多值增删） |
+| 十、保存与详情 | `CardDetailView`（含原始/校正图查看、tel/sms/mailto/https 跳转、存入通讯录、vCard 分享） |
+| 十一、搜索/标签/备注 | `CardStore.search`（覆盖全部电话/邮箱/标签）、`CardStore.addTag/removeTag/removeTagGlobally`、`CardEditView` 备注 |
+| 十二、本地持久化 | `CardStore`（JSON，写失败抛错并回滚）+ `CardImageStore`（图片） |
+| 十三、联系人导出 | `ContactWriter`（Contacts 框架写入系统通讯录）+ `ContactExporter`（vCard 3.0 多值 / `.vcf` 文件） |
 
 ## 6. Reference Test Suite 与实现/测试对应
 
@@ -98,7 +102,7 @@
 | T07 | OCR 原始文本 | `OCRService` | `OCRServiceTests` |
 | T08 | 字段结构化 | `BusinessCardFieldParser` | `BusinessCardFieldParserTests` |
 | T09 | 字段缺失不虚构 | `BusinessCardFieldParser` | `BusinessCardFieldParserTests` |
-| T10 | 多电话分类 | `BusinessCardFieldParser` | `BusinessCardFieldParserTests` |
+| T10 | 多电话分类（手机/办公/传真/其他，无标签号码不猜类型） | `BusinessCardFieldParser` | `BusinessCardFieldParserTests` |
 | T11 | 人工校正 | `CardCorrectionView` | `BusinessCardMappingTests` |
 | T12 | 保存后列表出现 | `CardListView` onSave | `BusinessCardMappingTests` / `CardStoreTests` |
 | T13 | 详情展示全部字段 | `CardDetailView` | UI 验证 |
@@ -107,7 +111,7 @@
 | T16 | 标签 | `CardStore` 标签方法 | `CardStoreTagsTests` |
 | T17 | 删除 | `CardStore.delete` | `CardStoreTests` |
 | T18 | 持久化重启 | `CardStore` | `CardStorePersistenceTests` / `CardStoreDataProtectionTests` |
-| T19 | 导出字段映射 | `ContactExporter` | `ContactExporterTests` / `ContactExporterEscapingTests` |
+| T19 | 导出字段映射（多值电话/邮箱；通讯录 + `.vcf` 双通道） | `ContactWriter` / `ContactExporter` | `ContactExporterTests` / `ContactExporterEscapingTests` |
 | T20 | 异常路径 | 各 View + `ScanFlowModel` | `ScanFlowModelTests` / `CardStoreDataProtectionTests` |
 
 > 字段级抽取准确率的真实评测见 [evaluation.md](evaluation.md)（30 张测试名片，0 幻觉）；
@@ -119,8 +123,10 @@
 1. **方向校正前置**：图片进入 `ScanFlowModel` 即用 `ImageNormalizer.upright` 烧制为正立像素，保证预览、检测叠画、透视校正、OCR 共用同一坐标系。
 2. **透视校正**：`CIPerspectiveCorrection` 四点映射；越界/退化边界（不在 [0,1] 或含 NaN）直接拒绝，回退原图。
 3. **概率性输出处理**：OCR 与字段抽取为概率性结果，必须经人工校正后再保存；原始 OCR 文本长期保留用于分析。
-4. **不补全原则**：字段未能从原图确认时为 `nil`，UI 显示“未填写”，导出时不生成对应行。
-5. **数据安全**：持久化读取失败进入写保护并备份，避免覆盖唯一数据副本。
+4. **不补全原则**：字段未能从原图确认时为 `nil`，UI 显示“未填写”，导出时不生成对应行；无标签号码记为“其他”，不按出现顺序猜测手机/办公电话。
+5. **数据安全**：持久化读取失败进入写保护并备份，避免覆盖唯一数据副本；所有写操作失败抛错并回滚内存状态。
+6. **多值联系方式**：`phones` / `emails` 数组为事实源，单值属性仅作兼容视图；保存后直接进入详情页，空名片以“待补录”状态保留。
+7. **导出双通道**：优先写入系统通讯录（Contacts），同时提供 `.vcf` 文件分享，覆盖未授权通讯录的场景。
 
 ## 8. 已知限制
 

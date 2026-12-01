@@ -59,9 +59,9 @@ final class BusinessCardMappingTests: XCTestCase {
     }
 
     /// 校正保存的名片应能进入数据层并被搜索到。
-    func testMappedCardEntersStoreAndIsSearchable() {
+    func testMappedCardEntersStoreAndIsSearchable() throws {
         let store = CardStore()
-        store.add(
+        try store.add(
             BusinessCard(
                 imagePath: nil,
                 rawText: nil,

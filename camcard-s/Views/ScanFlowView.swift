@@ -14,7 +14,13 @@ private enum ScanRoute: Hashable {
 }
 
 /// “重新获取图片”的来源。
-private enum ScanSource {
+enum ScanSource: Hashable {
+    case camera
+    case library
+}
+
+/// 进入扫描流程时直接打开的图片来源。
+enum ScanInitialSource: Hashable {
     case camera
     case library
 }
@@ -38,18 +44,23 @@ private enum PendingAction {
     case showFailure(AcquisitionFailure)
 }
 
-/// 扫描流程容器：串联“入口 → 拍摄/导入 → 预览 → 确认 → OCR 识别 → 人工校正”。
+/// 扫描流程容器：串联“拍摄/导入 → 预览 → 校正 → OCR → 人工校正 → 保存”。
 ///
 /// 状态由 `ScanFlowModel` 统一持有；本视图只负责导航栈与弹层调度，不做任何识别或保存。
-/// 由 `CardListView` 以全屏方式呈现，退出（`dismiss`）即返回名片夹。
+/// 由首页以全屏方式呈现，可指定 `startWith` 直接进入相机或相册（对应原版底部相机快捷入口与“+”菜单）。
 struct ScanFlowView: View {
-    /// 保存图片、OCR 原始文本与校正后的字段到名片夹（由上层 `CardListView` 负责写入数据层）。
-    /// 参数依次为：原始图片、校正后图片、OCR 原始文本、校正后的字段。
-    var onSave: (UIImage, UIImage?, String, ContactFields) -> Void
+    /// 进入后直接打开的图片来源；`nil` 时展示入口选择页。
+    let startWith: ScanInitialSource?
     /// OCR 服务，默认使用端上 Vision；可注入以便预览/测试。
-    var ocrService: OCRService = VisionOCRService()
+    let ocrService: OCRService
     /// 名片边界检测与校正服务，默认使用端上 Vision；可注入以便预览/测试。
-    var detectionService: CardDetectionService = VisionCardDetectionService()
+    let detectionService: CardDetectionService
+
+    /// 保存图片、OCR 原始文本与校正后的字段；返回已持久化的名片。
+    /// 抛出错误时校正页会提示失败并停留，避免“保存成功”的假象。
+    var onSave: (UIImage, UIImage?, String, ContactFields) throws -> BusinessCard
+    /// 保存成功回调，由上层关闭全屏并进入详情页。
+    var onSaved: (BusinessCard) -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -65,6 +76,24 @@ struct ScanFlowView: View {
     @State private var pendingAction: PendingAction?
     /// 最近一次图片获取失败。
     @State private var failure: AcquisitionFailure?
+    /// 是否已经消费了“直接进入相机/相册”的初始动作。
+    @State private var didStartInitialSource = false
+    /// 是否已经成功拿到过图片（用于区分“首次取消”和“流程中取消”）。
+    @State private var hasEnteredFlow = false
+
+    init(
+        startWith: ScanInitialSource? = nil,
+        ocrService: OCRService = VisionOCRService(),
+        detectionService: CardDetectionService = VisionCardDetectionService(),
+        onSave: @escaping (UIImage, UIImage?, String, ContactFields) throws -> BusinessCard,
+        onSaved: @escaping (BusinessCard) -> Void = { _ in }
+    ) {
+        self.startWith = startWith
+        self.ocrService = ocrService
+        self.detectionService = detectionService
+        self.onSave = onSave
+        self.onSaved = onSaved
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -75,6 +104,17 @@ struct ScanFlowView: View {
             )
             .navigationDestination(for: ScanRoute.self) { route in
                 destination(for: route)
+            }
+        }
+        .tint(BrandTheme.blue)
+        .task {
+            guard !didStartInitialSource else { return }
+            didStartInitialSource = true
+            guard let startWith else { return }
+            await Task.yield()
+            switch startWith {
+            case .camera: isCameraPresented = true
+            case .library: isPhotoPickerPresented = true
             }
         }
         .onChange(of: path) { _, newValue in
@@ -173,8 +213,8 @@ struct ScanFlowView: View {
                 rawText: ocrRawText,
                 onSave: { fields in
                     guard let image = model.image else { return }
-                    onSave(image, model.processedImage, ocrRawText, fields)
-                    dismiss()
+                    let card = try onSave(image, model.processedImage, ocrRawText, fields)
+                    onSaved(card)
                 }
             )
         }
@@ -185,6 +225,7 @@ struct ScanFlowView: View {
     /// 进入预览页。由模态 `onDismiss` 触发，确保此时模态已完全关闭。
     private func showPreview(for image: UIImage) {
         model.setImage(image)
+        hasEnteredFlow = true
         path = [.preview]
     }
 
@@ -200,8 +241,12 @@ struct ScanFlowView: View {
     /// 三种情况都不会残留旧图片或错误状态，也不会把无效图片写入 `ScanFlowModel`。
     private func handleModalDismissed() {
         guard let action = pendingAction else {
-            // 用户主动取消：清理可能存在的旧图片，回到入口。
+            // 用户主动取消：清理可能存在的旧图片。
             model.discardImage()
+            // 若是由首页“拍照/相册”直接进入、且尚未产生任何结果，取消就退出整个流程。
+            if startWith != nil, !hasEnteredFlow {
+                dismiss()
+            }
             return
         }
         pendingAction = nil
@@ -284,5 +329,7 @@ struct ScanFlowView: View {
 }
 
 #Preview {
-    ScanFlowView { _, _, _, _ in }
+    ScanFlowView { _, _, _, _ in
+        BusinessCard(name: "预览")
+    }
 }

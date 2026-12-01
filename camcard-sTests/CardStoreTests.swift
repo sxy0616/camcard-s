@@ -37,10 +37,10 @@ final class CardStoreTests: XCTestCase {
 
     // MARK: - 2. 新增后可被找到
 
-    func testAddCardAppearsInList() {
+    func testAddCardAppearsInList() throws {
         let store = CardStore()
         let card = makeCard(name: "张三")
-        store.add(card)
+        try store.add(card)
         XCTAssertEqual(store.cards.count, 1)
         XCTAssertEqual(store.cards.first?.id, card.id)
         XCTAssertEqual(store.search(keyword: "张三").count, 1)
@@ -48,15 +48,15 @@ final class CardStoreTests: XCTestCase {
 
     // MARK: - 3. 更新后字段被正确获取
 
-    func testUpdateCardPersistsFields() {
+    func testUpdateCardPersistsFields() throws {
         let store = CardStore()
         let id = UUID()
         let original = makeCard(id: id, name: "李四", company: "旧公司")
-        store.add(original)
+        try store.add(original)
         var updated = original
         updated.company = "新公司"
         updated.jobTitle = "架构师"
-        store.update(updated)
+        try store.update(updated)
         let fetched = store.cards.first { $0.id == id }
         XCTAssertEqual(fetched?.company, "新公司")
         XCTAssertEqual(fetched?.jobTitle, "架构师")
@@ -65,22 +65,22 @@ final class CardStoreTests: XCTestCase {
 
     // MARK: - 4. 删除后不再出现
 
-    func testDeleteCardRemovedFromList() {
+    func testDeleteCardRemovedFromList() throws {
         let store = CardStore()
         let card = makeCard(name: "王五")
-        store.add(card)
-        store.delete(card)
+        try store.add(card)
+        try store.delete(card)
         XCTAssertTrue(store.cards.isEmpty)
         XCTAssertTrue(store.search(keyword: "王五").isEmpty)
     }
 
     // MARK: - 5. 按姓名部分匹配
 
-    func testSearchByPartialName() {
+    func testSearchByPartialName() throws {
         let store = CardStore()
-        store.add(makeCard(name: "陈大卫"))
-        store.add(makeCard(name: "陈小明"))
-        store.add(makeCard(name: "李四"))
+        try store.add(makeCard(name: "陈大卫"))
+        try store.add(makeCard(name: "陈小明"))
+        try store.add(makeCard(name: "李四"))
         // "陈" 应匹配两张
         XCTAssertEqual(store.search(keyword: "陈").count, 2)
         // "大卫" 仅匹配一张
@@ -90,10 +90,10 @@ final class CardStoreTests: XCTestCase {
 
     // MARK: - 6. 按公司与职位搜索
 
-    func testSearchByCompanyAndJobTitle() {
+    func testSearchByCompanyAndJobTitle() throws {
         let store = CardStore()
-        store.add(makeCard(company: "ABC 科技", jobTitle: "技术总监"))
-        store.add(makeCard(company: "XYZ 咨询", jobTitle: "顾问"))
+        try store.add(makeCard(company: "ABC 科技", jobTitle: "技术总监"))
+        try store.add(makeCard(company: "XYZ 咨询", jobTitle: "顾问"))
         XCTAssertEqual(store.search(keyword: "ABC").count, 1)
         XCTAssertEqual(store.search(keyword: "咨询").count, 1)
         XCTAssertEqual(store.search(keyword: "顾问").count, 1)
@@ -103,9 +103,9 @@ final class CardStoreTests: XCTestCase {
 
     // MARK: - 7. 按手机、办公电话、邮箱搜索
 
-    func testSearchByPhonesAndEmail() {
+    func testSearchByPhonesAndEmail() throws {
         let store = CardStore()
-        store.add(makeCard(
+        try store.add(makeCard(
             mobile: "+86 138 0000 0001",
             phone: "+86 21 6000 0001",
             email: "david.chen@example.com"
@@ -118,9 +118,9 @@ final class CardStoreTests: XCTestCase {
 
     // MARK: - 8. 大小写与首尾空格
 
-    func testSearchCaseInsensitiveAndTrimmed() {
+    func testSearchCaseInsensitiveAndTrimmed() throws {
         let store = CardStore()
-        store.add(makeCard(name: "Jordan Lee", company: "Lee Consulting"))
+        try store.add(makeCard(name: "Jordan Lee", company: "Lee Consulting"))
         XCTAssertEqual(store.search(keyword: "JORDAN").count, 1)
         XCTAssertEqual(store.search(keyword: "jordan").count, 1)
         XCTAssertEqual(store.search(keyword: "  jordan  ").count, 1)
@@ -129,20 +129,20 @@ final class CardStoreTests: XCTestCase {
 
     // MARK: - 9. 无匹配结果
 
-    func testSearchNoMatchReturnsEmpty() {
+    func testSearchNoMatchReturnsEmpty() throws {
         let store = CardStore()
-        store.add(makeCard(name: "陈大卫"))
+        try store.add(makeCard(name: "陈大卫"))
         let result = store.search(keyword: "不存在的关键词")
         XCTAssertTrue(result.isEmpty)
     }
 
     // MARK: - 10. 空字段不崩溃、不错误匹配
 
-    func testEmptyFieldsDoNotCrashOrMismatch() {
+    func testEmptyFieldsDoNotCrashOrMismatch() throws {
         let store = CardStore()
         // 几乎全空的极端名片
         let emptyCard = BusinessCard(id: UUID(), name: nil, company: nil, createdAt: Date())
-        store.add(emptyCard)
+        try store.add(emptyCard)
         // 关键词为空 -> 返回全部（含空名片），不崩溃
         XCTAssertEqual(store.search(keyword: "").count, 1)
         // 任意关键词 -> 空名片不命中
@@ -154,7 +154,7 @@ final class CardStoreTests: XCTestCase {
             id: UUID(), name: "", company: "", mobile: "", phone: "", email: "",
             createdAt: Date()
         )
-        store.add(blankCard)
+        try store.add(blankCard)
         XCTAssertTrue(store.search(keyword: "anything").isEmpty)
     }
 }

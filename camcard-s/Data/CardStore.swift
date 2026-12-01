@@ -5,9 +5,27 @@ import Observation
 ///
 /// - 支持本地持久化：注入 `storageURL` 后，写操作会落盘（JSON），启动时自动加载；不注入则纯内存（预览/测试用）。
 /// - 让首页与详情页只与 `CardStore` 对话，不直接持有数组。
+/// - 写操作失败时抛错并回滚内存，杜绝“界面显示成功、重启后丢数据”。
 /// - 模拟数据加载由 Preview 或测试显式调用 `loadSampleData()`，与真实空状态严格隔离。
 @Observable
 final class CardStore {
+
+    /// 写操作失败原因。
+    enum CardStoreError: LocalizedError {
+        /// 数据文件解码失败后的写保护状态，禁止覆盖原文件。
+        case writeProtected
+        /// 编码或写入磁盘失败。
+        case persistenceFailed(underlying: Error)
+
+        var errorDescription: String? {
+            switch self {
+            case .writeProtected:
+                return "数据文件处于写保护状态，请先备份并重建名片库后再保存。"
+            case .persistenceFailed:
+                return "名片数据写入磁盘失败，请检查设备存储空间后重试。"
+            }
+        }
+    }
 
     /// 持久化数据文件的加载与恢复状态。
     enum DataFileStatus: Equatable {
@@ -62,6 +80,13 @@ final class CardStore {
         }
     }
 
+    /// 显式声明非隔离析构。
+    ///
+    /// 工程启用了 `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`，`CardStore` 因此被隐式隔离到主 actor，
+    /// 其析构会走 `swift_task_deinitOnExecutor`；该路径在 iOS 26 模拟器上存在释放已释放内存的运行时缺陷，
+    /// 导致单元测试在释放 `CardStore` 时随机崩溃。这里用非隔离析构绕开该路径。
+    nonisolated deinit {}
+
     /// 创建使用默认持久化位置的 store（Application Support/CamCardReplica/cards.json）。
     static func defaultPersistentStore() -> CardStore {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
@@ -79,7 +104,7 @@ final class CardStore {
         cards.sorted { $0.createdAt > $1.createdAt }
     }
 
-    /// 按关键词搜索。匹配字段：姓名、公司、职位、手机、办公电话、Email。
+    /// 按关键词搜索。匹配字段：姓名、公司、职位、全部电话、全部 Email。
     /// 大小写不敏感，自动忽略首尾空格；关键词为空时返回全部。
     func search(keyword: String) -> [BusinessCard] {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -87,10 +112,9 @@ final class CardStore {
 
         let lowercased = trimmed.lowercased()
         return allCards.filter { card in
-            let candidates: [String?] = [
-                card.name, card.company, card.jobTitle,
-                card.mobile, card.phone, card.email
-            ]
+            let candidates: [String?] = [card.name, card.company, card.jobTitle]
+                + card.phones.map(\.number)
+                + card.emails
             return candidates.contains { field in
                 field?.lowercased().contains(lowercased) ?? false
             }
@@ -100,36 +124,57 @@ final class CardStore {
     // MARK: - 写入
 
     /// 新增一张名片。返回新增后的对象（含 id / createdAt）。
+    ///
+    /// 落盘失败时会回滚内存并抛出 `CardStoreError`，避免“保存成功”的假象。
     @discardableResult
-    func add(_ card: BusinessCard) -> BusinessCard {
+    func add(_ card: BusinessCard) throws -> BusinessCard {
         cards.append(card)
-        persist()
+        do {
+            try persist()
+        } catch {
+            cards.removeAll { $0.id == card.id }
+            throw error
+        }
         return card
     }
 
-    /// 更新指定 id 的名片。若不存在则忽略。
-    func update(_ card: BusinessCard) {
+    /// 更新指定 id 的名片。若不存在则忽略。落盘失败时恢复旧值并抛出错误。
+    func update(_ card: BusinessCard) throws {
         guard let index = cards.firstIndex(where: { $0.id == card.id }) else { return }
+        let previous = cards[index]
         cards[index] = card
-        persist()
-    }
-
-    /// 删除指定名片。若不存在则忽略（不触发持久化）。
-    func delete(_ card: BusinessCard) {
-        let countBefore = cards.count
-        cards.removeAll { $0.id == card.id }
-        if cards.count != countBefore {
-            persist()
+        do {
+            try persist()
+        } catch {
+            cards[index] = previous
+            throw error
         }
     }
 
-    /// 按 IndexSet 删除，便于 SwiftUI 列表的 `.onDelete`。无实际删除不触发持久化。
-    func delete(at offsets: IndexSet, in filtered: [BusinessCard]) {
-        let idsToDelete = offsets.map { filtered[$0].id }
-        let countBefore = cards.count
+    /// 删除指定名片。若不存在则忽略（不触发持久化）。落盘失败时恢复原数组并抛出错误。
+    func delete(_ card: BusinessCard) throws {
+        let snapshot = cards
+        cards.removeAll { $0.id == card.id }
+        guard cards.count != snapshot.count else { return }
+        do {
+            try persist()
+        } catch {
+            cards = snapshot
+            throw error
+        }
+    }
+
+    /// 按 IndexSet 删除，便于 SwiftUI 列表的 `.onDelete`。落盘失败时恢复原数组并抛出错误。
+    func delete(at offsets: IndexSet, in filtered: [BusinessCard]) throws {
+        let idsToDelete = Set(offsets.map { filtered[$0].id })
+        let snapshot = cards
         cards.removeAll { idsToDelete.contains($0.id) }
-        if cards.count != countBefore {
-            persist()
+        guard cards.count != snapshot.count else { return }
+        do {
+            try persist()
+        } catch {
+            cards = snapshot
+            throw error
         }
     }
 
@@ -143,23 +188,24 @@ final class CardStore {
     }
 
     /// 给某张名片添加标签。重复添加或空标签被忽略。
-    func addTag(_ tag: String, to card: BusinessCard) {
+    func addTag(_ tag: String, to card: BusinessCard) throws {
         let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, var target = cards.first(where: { $0.id == card.id }) else { return }
         guard !target.tags.contains(trimmed) else { return }
         target.tags.append(trimmed)
-        update(target)
+        try update(target)
     }
 
     /// 从某张名片移除单个标签。
-    func removeTag(_ tag: String, from card: BusinessCard) {
+    func removeTag(_ tag: String, from card: BusinessCard) throws {
         guard var target = cards.first(where: { $0.id == card.id }) else { return }
         target.tags.removeAll { $0 == tag }
-        update(target)
+        try update(target)
     }
 
     /// 从所有名片移除该标签（全局删除标签）。无实际变化不触发持久化。
-    func removeTagGlobally(_ tag: String) {
+    func removeTagGlobally(_ tag: String) throws {
+        let snapshot = cards
         var changed = false
         for index in cards.indices {
             let countBefore = cards[index].tags.count
@@ -168,8 +214,12 @@ final class CardStore {
                 changed = true
             }
         }
-        if changed {
-            persist()
+        guard changed else { return }
+        do {
+            try persist()
+        } catch {
+            cards = snapshot
+            throw error
         }
     }
 
@@ -244,13 +294,17 @@ final class CardStore {
         }
     }
 
-    private func persist() {
-        guard let storageURL, !dataFileStatus.isWriteProtected else { return }
+    /// 把内存中的名片写入磁盘。失败时抛出 `CardStoreError`，由调用方回滚内存。
+    private func persist() throws {
+        guard let storageURL else { return }
+        guard !dataFileStatus.isWriteProtected else {
+            throw CardStoreError.writeProtected
+        }
         do {
             let data = try JSONEncoder().encode(cards)
             try data.write(to: storageURL, options: .atomic)
         } catch {
-            // 持久化失败不阻断内存操作；后续可扩展错误上报。
+            throw CardStoreError.persistenceFailed(underlying: error)
         }
     }
 
@@ -260,6 +314,6 @@ final class CardStore {
     /// 真实 App 启动时不会调用此方法。
     func loadSampleData() {
         cards.append(contentsOf: PreviewSamples.cards)
-        persist()
+        try? persist()
     }
 }

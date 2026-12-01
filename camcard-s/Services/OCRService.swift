@@ -27,6 +27,9 @@ final class VisionOCRService: OCRService {
 
     nonisolated init() {}
 
+    /// 非隔离析构，绕开 iOS 26 模拟器上 `swift_task_deinitOnExecutor` 释放已释放内存的运行时缺陷。
+    nonisolated deinit {}
+
     nonisolated func recognizeText(in image: UIImage) async throws -> String {
         guard let cgImage = image.cgImage else {
             throw OCRError.invalidImage

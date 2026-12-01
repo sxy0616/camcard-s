@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 名片编辑页：修改已有名片的联系人字段与备注。
+/// 名片编辑页：修改已有名片的联系人字段、备注与多值联系方式。
 ///
 /// 与新建时的 `CardCorrectionView` 不同，这里基于已保存的 `BusinessCard` 编辑，
 /// 保留 id / 图片路径 / OCR 原始文本 / 标签 / 创建时间不变。
@@ -13,6 +13,7 @@ struct CardEditView: View {
 
     @State private var fields: ContactFields
     @State private var notes: String
+    @State private var saveErrorMessage: String?
 
     init(card: BusinessCard, store: CardStore) {
         self.card = card
@@ -21,42 +22,69 @@ struct CardEditView: View {
             name: card.name,
             company: card.company,
             jobTitle: card.jobTitle,
-            mobile: card.mobile,
-            phone: card.phone,
-            email: card.email,
             website: card.website,
-            address: card.address
+            address: card.address,
+            phones: card.phones,
+            emails: card.emails
         ))
         _notes = State(initialValue: card.notes ?? "")
     }
 
     var body: some View {
-        Form {
-            Section("基本信息") {
-                fieldRow("姓名", systemImage: "person", binding: binding(\.name))
-                fieldRow("公司", systemImage: "building.2", binding: binding(\.company))
-                fieldRow("职位", systemImage: "briefcase", binding: binding(\.jobTitle))
-            }
+        ScrollView {
+            VStack(spacing: 16) {
+                EditorSection(title: "基本信息") {
+                    EditorFieldRow(title: "姓名", systemImage: "person", text: binding(\.name))
+                    Divider()
+                    EditorFieldRow(title: "公司", systemImage: "building.2", text: binding(\.company))
+                    Divider()
+                    EditorFieldRow(title: "职位", systemImage: "briefcase", text: binding(\.jobTitle))
+                }
 
-            Section("联系方式") {
-                fieldRow("手机", systemImage: "iphone", binding: binding(\.mobile), keyboard: .phonePad)
-                fieldRow("电话", systemImage: "phone", binding: binding(\.phone), keyboard: .phonePad)
-                fieldRow("邮箱", systemImage: "envelope", binding: binding(\.email), keyboard: .emailAddress, autocapitalization: .never)
-                fieldRow("网站", systemImage: "globe", binding: binding(\.website), keyboard: .URL, autocapitalization: .never)
-                fieldRow("地址", systemImage: "mappin.and.ellipse", binding: binding(\.address))
-            }
+                EditorSection(title: "联系方式") {
+                    PhoneEditorList(phones: $fields.phones)
+                    Divider()
+                    EmailEditorList(emails: $fields.emails)
+                    Divider()
+                    EditorFieldRow(
+                        title: "网站",
+                        systemImage: "globe",
+                        text: binding(\.website),
+                        keyboard: .URL,
+                        autocapitalization: .never
+                    )
+                    Divider()
+                    EditorFieldRow(title: "地址", systemImage: "mappin.and.ellipse", text: binding(\.address))
+                }
 
-            Section("备注") {
-                TextField("添加备注", text: $notes, axis: .vertical)
-                    .lineLimit(3...6)
+                EditorSection(title: "备注") {
+                    TextField("添加备注", text: $notes, axis: .vertical)
+                        .font(.subheadline)
+                        .lineLimit(3...6)
+                        .padding(.vertical, 8)
+                }
             }
+            .padding(16)
         }
+        .background(BrandTheme.background)
         .navigationTitle("编辑名片")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存", action: save)
+                    .fontWeight(.semibold)
             }
+        }
+        .alert(
+            "保存失败",
+            isPresented: Binding(
+                get: { saveErrorMessage != nil },
+                set: { if !$0 { saveErrorMessage = nil } }
+            )
+        ) {
+            Button("好", role: .cancel) { saveErrorMessage = nil }
+        } message: {
+            Text(saveErrorMessage ?? "")
         }
     }
 
@@ -67,36 +95,27 @@ struct CardEditView: View {
         updated.name = fields.name
         updated.company = fields.company
         updated.jobTitle = fields.jobTitle
-        updated.mobile = fields.mobile
-        updated.phone = fields.phone
-        updated.email = fields.email
         updated.website = fields.website
         updated.address = fields.address
+        updated.phones = fields.phones.filter {
+            !$0.number.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        updated.emails = fields.emails.filter {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
         updated.notes = Self.trimmedOrNil(notes)
-        // 编辑并保存即视为用户已人工校正过字段，标记为已识别。
-        updated.recognitionStatus = .recognized
-        store.update(updated)
-        dismiss()
-    }
+        // 编辑并保存即视为用户已人工校正过字段；若被清空则回到“待补录”。
+        updated.recognitionStatus = fields.hasAnyValue ? .recognized : .pending
 
-    // MARK: - 子视图与绑定
-
-    private func fieldRow(
-        _ title: String,
-        systemImage: String,
-        binding: Binding<String>,
-        keyboard: UIKeyboardType = .default,
-        autocapitalization: TextInputAutocapitalization = .sentences
-    ) -> some View {
-        HStack {
-            Label(title, systemImage: systemImage)
-                .foregroundStyle(.secondary)
-            TextField("未填写", text: binding)
-                .multilineTextAlignment(.trailing)
-                .keyboardType(keyboard)
-                .textInputAutocapitalization(autocapitalization)
+        do {
+            try store.update(updated)
+            dismiss()
+        } catch {
+            saveErrorMessage = error.localizedDescription
         }
     }
+
+    // MARK: - 绑定
 
     private func binding(_ keyPath: WritableKeyPath<ContactFields, String?>) -> Binding<String> {
         Binding(

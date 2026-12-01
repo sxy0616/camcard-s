@@ -66,10 +66,10 @@ final class OCRServiceTests: XCTestCase {
     // MARK: - 保存链路
 
     /// 扫描保存的名片应保留 OCR 原始文本，且仍为待识别状态。
-    func testSavedCardKeepsRawText() {
+    func testSavedCardKeepsRawText() throws {
         let store = CardStore()
         let rawText = "David Chen\nABC University"
-        let card = store.add(
+        let card = try store.add(
             BusinessCard(
                 originalImagePath: "/tmp/scan.jpg",
                 ocrRawText: rawText,
