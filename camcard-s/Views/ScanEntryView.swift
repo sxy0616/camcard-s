@@ -103,49 +103,84 @@ struct ScanEntryView: View {
     private var viewfinder: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.white.opacity(0.04))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
-                }
+                .fill(Color.white.opacity(0.035))
 
             ghostCard
-                .padding(.horizontal, 26)
-                .padding(.vertical, 28)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 26)
 
-            CornerBrackets()
-                .stroke(BrandTheme.scanAccent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-
-            GeometryReader { proxy in
-                LinearGradient(
-                    colors: [.clear, BrandTheme.scanAccent.opacity(0.9), .clear],
-                    startPoint: .leading,
-                    endPoint: .trailing
+            CornerBrackets(length: 34, radius: 12)
+                .stroke(
+                    BrandTheme.scanAccent,
+                    style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round)
                 )
-                .frame(height: 2.5)
-                .shadow(color: BrandTheme.scanAccent.opacity(0.8), radius: 6)
-                .offset(y: proxy.size.height * 0.3)
-            }
+                .shadow(color: BrandTheme.scanAccent.opacity(0.35), radius: 4)
+
+            scanBeam
         }
         .frame(maxWidth: .infinity)
         .aspectRatio(BrandTheme.cardAspectRatio, contentMode: .fit)
     }
 
+    /// 扫描光带：细高亮线 + 上下渐隐光晕，位置落在名片下半部。
+    private var scanBeam: some View {
+        GeometryReader { proxy in
+            VStack(spacing: 0) {
+                Spacer()
+                    .frame(height: proxy.size.height * 0.55)
+
+                ZStack {
+                    LinearGradient(
+                        colors: [.clear, BrandTheme.scanAccent.opacity(0.16), .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 22)
+
+                    Rectangle()
+                        .fill(
+                            LinearGradient(
+                                colors: [.clear, BrandTheme.scanAccent, .clear],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(height: 2)
+                        .shadow(color: BrandTheme.scanAccent.opacity(0.85), radius: 6)
+                }
+
+                Spacer()
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
     /// 取景框内的名片轮廓，帮助用户把名片对准扫描区域。
     private var ghostCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 10) {
                 Circle()
-                    .fill(Color.white.opacity(0.22))
-                    .frame(width: 28, height: 28)
-                VStack(alignment: .leading, spacing: 4) {
-                    Capsule().fill(Color.white.opacity(0.28)).frame(width: 64, height: 7)
-                    Capsule().fill(Color.white.opacity(0.16)).frame(width: 104, height: 5)
+                    .fill(Color.white.opacity(0.26))
+                    .frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 5) {
+                    Capsule().fill(Color.white.opacity(0.42)).frame(width: 78, height: 8)
+                    Capsule().fill(Color.white.opacity(0.20)).frame(width: 118, height: 6)
                 }
             }
-            Capsule().fill(Color.white.opacity(0.12)).frame(height: 6)
-            Capsule().fill(Color.white.opacity(0.12)).frame(height: 6)
-            Capsule().fill(Color.white.opacity(0.12)).frame(width: 130, height: 6)
+            Capsule().fill(Color.white.opacity(0.14)).frame(height: 7)
+            Capsule().fill(Color.white.opacity(0.14)).frame(height: 7)
+            Capsule().fill(Color.white.opacity(0.14)).frame(width: 160, height: 7)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(0.055))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.white.opacity(0.09), lineWidth: 1)
+                }
         }
     }
 
