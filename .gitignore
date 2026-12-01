@@ -1,0 +1,5 @@
+# macOS
+.DS_Store
+
+# Trae 本地工作区配置
+.trae/
