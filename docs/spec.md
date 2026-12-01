@@ -18,15 +18,15 @@
 
 | 页面 | 文件 | 职责 |
 |------|------|------|
-| 名片夹首页 | `Views/CardListView.swift` | 列表、空状态、搜索、标签筛选、扫描入口、删除 |
-| 扫描入口 | `Views/ScanEntryView.swift` | 选择“拍摄”或“从相册导入”，可取消 |
+| 名片夹首页 | `Views/CardListView.swift` | 蓝色渐变头部（搜索胶囊 + 快捷入口）、白色悬浮列表、日期分组、行内菜单、管理模式删除、空状态、标签筛选 |
+| 扫描入口 | `Views/ScanEntryView.swift` | 仿相机取景：青色四角名片框、扫描光带、快门（无相机时降级相册）、相册/张数/拍摄模式；可取消 |
 | 相机拍摄 | `Views/CameraCaptureView.swift` | 相机权限流程、拍摄、取消、重拍 |
 | 相册导入 | `Views/PhotoPickerView.swift` | 相册权限流程、导入、取消、失败提示 |
 | 图片预览 | `Views/CardImagePreviewView.swift` | 拍摄/导入结果确认、重拍、重选 |
 | 边界检测 | `Views/CardDetectionView.swift` | 自动检测边界、叠画、四点手动微调、确认校正 |
 | OCR 识别 | `Views/OCRRecognizeView.swift` | 识别进度、原始文本展示、失败处理 |
 | 人工校正 | `Views/CardCorrectionView.swift` | Human-in-the-Loop 字段确认/修改、保存 |
-| 名片详情 | `Views/CardDetailView.swift` | 字段展示、图片查看、拨号/邮件/网站、编辑、删除、导出 |
+| 名片详情 | `Views/CardDetailView.swift` | 名片大图、四宫格快捷操作、底部“存入通讯录 / 交换名片”双按钮、编辑、删除 |
 | 名片编辑 | `Views/CardEditView.swift` | 修改字段与备注 |
 | 图片查看 | `Views/ZoomableImageView.swift` | 原始/校正图缩放查看 |
 
@@ -78,13 +78,13 @@
 
 | 要求 | 实现位置 |
 |------|----------|
-| 7.1 名片夹首页 | `CardListView`：列表/空状态/搜索/新增删除刷新 |
-| 7.2 拍摄与导入 | `ScanFlowView` + `CameraCaptureView` + `PhotoPickerView`；权限拒绝分支 |
+| 7.1 名片夹首页 | `CardListView`：渐变头部/搜索/快捷入口/日期分组列表/管理模式删除/空状态/新增刷新 |
+| 7.2 拍摄与导入 | `ScanFlowView` + `ScanEntryView`（仿相机取景）+ `CameraCaptureView` + `PhotoPickerView`；权限拒绝分支 |
 | 7.3 区域检测与校正 | `CardDetectionService`（Vision 矩形检测 + CIPerspectiveCorrection）+ `CardDetectionView`（叠画/四点拖拽）+ `ImageNormalizer`（方向校正） |
 | 7.4 OCR | `OCRService`（Vision，中英） |
 | 7.5 字段结构化 | `BusinessCardFieldParser`（规则解析，无大模型；多电话/多邮箱、标签剥离、同名图域名纠错） |
 | 九、人工校正 | `CardCorrectionView` + `ContactFieldEditor`（多值增删） |
-| 十、保存与详情 | `CardDetailView`（含原始/校正图查看、tel/sms/mailto/https 跳转、存入通讯录、vCard 分享） |
+| 十、保存与详情 | `CardDetailView`（名片大图、四宫格、底部存入通讯录/交换名片双按钮、原始/校正图查看、tel/sms/mailto/https 跳转、vCard 分享） |
 | 十一、搜索/标签/备注 | `CardStore.search`（覆盖全部电话/邮箱/标签）、`CardStore.addTag/removeTag/removeTagGlobally`、`CardEditView` 备注 |
 | 十二、本地持久化 | `CardStore`（JSON，写失败抛错并回滚）+ `CardImageStore`（图片） |
 | 十三、联系人导出 | `ContactWriter`（Contacts 框架写入系统通讯录）+ `ContactExporter`（vCard 3.0 多值 / `.vcf` 文件） |

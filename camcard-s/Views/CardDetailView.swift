@@ -42,11 +42,11 @@ struct CardDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
+                Button("编辑") {
                     showEdit = true
-                } label: {
-                    Label("编辑", systemImage: "square.and.pencil")
                 }
+                .fontWeight(.semibold)
+                .accessibilityLabel("编辑名片")
                 Menu {
                     Button(role: .destructive) {
                         showDeleteConfirmation = true
@@ -109,6 +109,32 @@ struct CardDetailView: View {
             guard let current = currentCard else { return }
             vCardURL = try? ContactExporter.temporaryFileURL(for: current)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let current = currentCard {
+                bottomActions(for: current)
+            }
+        }
+        .alert(
+            contactAlert?.title ?? "",
+            isPresented: Binding(
+                get: { contactAlert != nil },
+                set: { if !$0 { contactAlert = nil } }
+            ),
+            presenting: contactAlert
+        ) { alert in
+            if alert.offersSettings {
+                Button("前往设置") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        openURL(url)
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } else {
+                Button("好", role: .cancel) {}
+            }
+        } message: { alert in
+            Text(alert.message)
+        }
     }
 
     // MARK: - 数据
@@ -153,13 +179,11 @@ struct CardDetailView: View {
                 nameBlock(for: card)
                 quickActions(for: card)
                 contactCard(for: card)
-                exportCard(for: card)
                 tagsCard(for: card)
                 if let notes = card.notes, !notes.isEmpty {
                     notesCard(notes)
                 }
                 metaSection(for: card)
-                deleteButton
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 28)
@@ -297,65 +321,59 @@ struct CardDetailView: View {
         .brandCard(padding: 14)
     }
 
-    private func exportCard(for card: BusinessCard) -> some View {
-        VStack(spacing: 12) {
+    // MARK: - 底部操作
+
+    /// 底部双按钮：存入通讯录 / 交换名片（分享 .vcf）。
+    private func bottomActions(for card: BusinessCard) -> some View {
+        HStack(spacing: 12) {
             Button {
                 saveToContacts(card)
             } label: {
-                HStack {
+                HStack(spacing: 6) {
                     if isSavingContact {
                         ProgressView()
                             .tint(.white)
                     } else {
                         Image(systemName: "person.crop.circle.badge.plus")
                     }
-                    Text(isSavingContact ? "正在写入通讯录…" : "存入通讯录")
-                        .fontWeight(.semibold)
+                    Text(isSavingContact ? "正在写入…" : "存入通讯录")
                 }
-                .frame(maxWidth: .infinity, minHeight: 30)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(BrandTheme.blue)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .buttonStyle(.borderedProminent)
-            .tint(BrandTheme.blue)
-            .controlSize(.large)
+            .buttonStyle(.plain)
             .disabled(isSavingContact)
 
             if let vCardURL {
                 ShareLink(item: vCardURL) {
-                    Label("分享 vCard 文件（.vcf）", systemImage: "doc.badge.arrow.up")
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: 26)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-            }
-
-            Text("「存入通讯录」会新增一条系统联系人；分享文件可发送给他人直接导入。")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .brandCard(padding: 14)
-        .alert(
-            contactAlert?.title ?? "",
-            isPresented: Binding(
-                get: { contactAlert != nil },
-                set: { if !$0 { contactAlert = nil } }
-            ),
-            presenting: contactAlert
-        ) { alert in
-            if alert.offersSettings {
-                Button("前往设置") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        openURL(url)
+                    HStack(spacing: 6) {
+                        Image(systemName: "rectangle.portrait.and.arrow.right")
+                        Text("交换名片")
                     }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(BrandTheme.blue)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(BrandTheme.blue.opacity(0.09))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                Button("取消", role: .cancel) {}
+                .accessibilityLabel("交换名片，分享 vCard 文件")
             } else {
-                Button("好", role: .cancel) {}
+                Text("交换名片")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.secondary.opacity(0.4))
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(Color.secondary.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-        } message: { alert in
-            Text(alert.message)
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .top) { Divider() }
     }
 
     private func tagsCard(for card: BusinessCard) -> some View {
@@ -420,19 +438,6 @@ struct CardDetailView: View {
             .foregroundStyle(.tertiary)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.top, 4)
-    }
-
-    private var deleteButton: some View {
-        Button(role: .destructive) {
-            showDeleteConfirmation = true
-        } label: {
-            Text("删除名片")
-                .font(.subheadline.weight(.medium))
-                .frame(maxWidth: .infinity, minHeight: 28)
-        }
-        .buttonStyle(.bordered)
-        .tint(.red)
-        .padding(.top, 4)
     }
 
     @ViewBuilder

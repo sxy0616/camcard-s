@@ -14,13 +14,13 @@
 
 | 功能 | 说明 |
 |------|------|
-| 名片夹首页 | 列表、首次启动空状态、扫描入口、删除、新增后实时刷新 |
+| 名片夹首页 | 蓝色渐变头部 + 搜索胶囊 + 四个快捷入口；白色悬浮列表按日期分组；行内“…”菜单；管理模式批量删除；空状态与新增后实时刷新 |
 | 拍摄 / 导入 | 相机、相册导入；相机与相册权限的允许 / 拒绝 / 受限分支 |
 | 区域检测与校正 | Vision 自动检测名片四边形边界、叠画可视化、四点手动微调、透视校正、EXIF 方向校正 |
 | OCR | Vision 端上文字识别（中英），保留原始文本 |
 | 字段结构化 | 规则解析为姓名 / 公司 / 职位 / 多个电话（手机/办公/传真/其他）/ 多个邮箱 / 网站 / 地址 |
 | 人工校正 | Human-in-the-Loop 字段确认与修改，多值增删、空字段不补全、空名片标记“待补录” |
-| 详情与编辑 | 字段展示、原始/校正图缩放查看、拨号 / 短信 / 邮件 / 分享、编辑、删除 |
+| 详情与编辑 | 名片大图、四宫格快捷操作、底部“存入通讯录 / 交换名片”双按钮；字段展示、原图/校正图缩放、编辑、删除 |
 | 搜索 / 标签 / 备注 | 按姓名/公司/职位/全部电话/全部邮箱/标签搜索；标签筛选、全局删除；备注编辑 |
 | 本地持久化 | JSON + 本地图片；写盘失败抛错并回滚内存，数据读取失败写保护 + 备份恢复 |
 | 联系人导出 | 写入系统通讯录（Contacts 框架，含权限允许/受限/拒绝分支）+ vCard 3.0 `.vcf` 文件分享 |
@@ -46,11 +46,11 @@ camcard-s/
 │   ├── ScanFlowModel.swift              # 扫描流程状态机
 │   └── ImageAcquisitionError.swift
 ├── Design/
-│   └── BrandTheme.swift                 # 品牌色、圆角卡片样式
+│   └── BrandTheme.swift                 # 品牌色、头部渐变、扫描青色、圆角卡片样式
 ├── Views/
-│   ├── CardListView.swift               # 名片夹首页（搜索/标签/入口菜单）
+│   ├── CardListView.swift               # 名片夹首页（渐变头部/搜索/标签/日期分组列表/管理模式）
 │   ├── Components/ContactFieldEditor.swift  # 多值电话/邮箱编辑组件
-│   ├── ScanEntryView.swift              # 扫描入口
+│   ├── ScanEntryView.swift              # 扫描取景（青色名片框/快门/张数/拍摄模式）
 │   ├── ScanFlowView.swift               # 扫描全流程路由
 │   ├── CameraCaptureView.swift          # 相机 + 权限
 │   ├── PhotoPickerView.swift            # 相册 + 权限
@@ -58,7 +58,7 @@ camcard-s/
 │   ├── CardDetectionView.swift          # 边界检测 + 四点拖拽
 │   ├── OCRRecognizeView.swift           # OCR 识别
 │   ├── CardCorrectionView.swift         # 人工校正
-│   ├── CardDetailView.swift             # 详情（多值展示 / 存入通讯录 / 分享）
+│   ├── CardDetailView.swift             # 详情（四宫格 / 底部双按钮 / 分享）
 │   ├── CardEditView.swift               # 编辑
 │   ├── ZoomableImageView.swift          # 缩放查看
 │   └── CardRowView.swift                # 列表行
@@ -143,6 +143,7 @@ xcodebuild -project camcard-s.xcodeproj -scheme camcard-s \
 | 已存入通讯录 | ![已保存](docs/evidence/08-contacts-saved.png) |
 | .vcf 分享 | ![分享](docs/evidence/09-vcf-share.png) |
 | 首页列表 | ![列表](docs/evidence/10-home-list.png) |
+| 扫描取景 | ![扫描](docs/evidence/11-scan-camera.png) |
 
 ## 已知限制
 

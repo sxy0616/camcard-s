@@ -24,11 +24,30 @@ enum BrandTheme {
         endPoint: .bottomTrailing
     )
 
+    /// 首页头部渐变的起始色（同时用于状态栏底色）。
+    static let headerTop = Color(red: 30 / 255, green: 123 / 255, blue: 255 / 255)
+
+    /// 首页头部蓝色渐变（对齐官方高饱和蓝）。
+    static let headerGradient = LinearGradient(
+        colors: [
+            headerTop,
+            Color(red: 74 / 255, green: 163 / 255, blue: 255 / 255)
+        ],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    /// 扫描取景框青色高亮。
+    static let scanAccent = Color(red: 0 / 255, green: 222 / 255, blue: 232 / 255)
+
     /// 名片标准比例（90mm × 54mm）。
     static let cardAspectRatio: CGFloat = 90.0 / 54.0
 
     /// 圆角。
     static let cornerRadius: CGFloat = 14
+
+    /// 首页白色悬浮列表的大圆角。
+    static let sheetRadius: CGFloat = 22
 }
 
 

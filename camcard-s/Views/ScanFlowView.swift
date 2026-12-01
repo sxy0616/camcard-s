@@ -51,6 +51,8 @@ private enum PendingAction {
 struct ScanFlowView: View {
     /// 进入后直接打开的图片来源；`nil` 时展示入口选择页。
     let startWith: ScanInitialSource?
+    /// 当前名片夹中的名片数量，用于取景页右下角的张数提示。
+    let cardCount: Int
     /// OCR 服务，默认使用端上 Vision；可注入以便预览/测试。
     let ocrService: OCRService
     /// 名片边界检测与校正服务，默认使用端上 Vision；可注入以便预览/测试。
@@ -83,12 +85,14 @@ struct ScanFlowView: View {
 
     init(
         startWith: ScanInitialSource? = nil,
+        cardCount: Int = 0,
         ocrService: OCRService = VisionOCRService(),
         detectionService: CardDetectionService = VisionCardDetectionService(),
         onSave: @escaping (UIImage, UIImage?, String, ContactFields) throws -> BusinessCard,
         onSaved: @escaping (BusinessCard) -> Void = { _ in }
     ) {
         self.startWith = startWith
+        self.cardCount = cardCount
         self.ocrService = ocrService
         self.detectionService = detectionService
         self.onSave = onSave
@@ -98,6 +102,7 @@ struct ScanFlowView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ScanEntryView(
+                cardCount: cardCount,
                 onCapture: { isCameraPresented = true },
                 onImport: { isPhotoPickerPresented = true },
                 onCancel: { dismiss() }
@@ -113,7 +118,11 @@ struct ScanFlowView: View {
             guard let startWith else { return }
             await Task.yield()
             switch startWith {
-            case .camera: isCameraPresented = true
+            case .camera:
+                // 无相机环境（模拟器）停留在取景页，由快门降级为相册导入。
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    isCameraPresented = true
+                }
             case .library: isPhotoPickerPresented = true
             }
         }
